@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Анкета для месячного планировщика — часть 2</title>
+  <style>
+    :root { color-scheme: light; font: 17px/1.55 system-ui, sans-serif; color: #202822; background: #f3f5ef; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 760px; margin: auto; padding: 44px 20px 60px; }
+    h1 { font-size: clamp(1.9rem, 6vw, 2.7rem); line-height: 1.12; margin: 0 0 16px; }
+    p { margin: 0 0 16px; }
+    form { margin-top: 30px; }
+    fieldset { min-width: 0; margin: 0 0 22px; padding: 16px 20px 20px; border: 1px solid #bec9bf; border-radius: 12px; background: #fff; }
+    legend { max-width: 100%; padding: 0 7px; font-weight: 700; line-height: 1.35; }
+    .option { display: flex; align-items: baseline; gap: 9px; padding: 6px 0; cursor: pointer; }
+    input { flex: none; accent-color: #276448; }
+    .recommended { font-size: .83em; font-weight: 700; color: #20573f; background: #e3f1e6; padding: 2px 7px; border-radius: 5px; white-space: nowrap; }
+    .comment { display: block; margin-top: 12px; }
+    textarea { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; border: 1px solid #a5b0a6; border-radius: 6px; font: inherit; color: inherit; resize: vertical; }
+    button { padding: 12px 18px; border: 0; border-radius: 8px; font: inherit; font-weight: 700; color: white; background: #22583e; cursor: pointer; }
+    :focus-visible { outline: 3px solid #2d7755; outline-offset: 3px; }
+    #result-status { margin: 12px 0 0; }
+    #answer-copy { margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Перенос задач, оформление и выходные</h1>
+    <p>Выберите по одному варианту в каждом вопросе. Если ни один не подходит, напишите свой ответ в комментарии.</p>
+    <p id="save-status" role="status"></p>
+    <form id="questionnaire">
+      <div id="questions"></div>
+      <button type="submit">Я ответил на всё</button>
+      <p id="result-status" role="status"></p>
+      <label id="answer-copy" hidden>Все ответы одним текстом
+        <textarea id="answer-text" rows="9" readonly></textarea>
+      </label>
+    </form>
+    <noscript>Для заполнения и сохранения анкеты включите JavaScript в браузере.</noscript>
+  </main>
+  <script>
+    const questions = [
+      {
+        id: 'unfinished-tasks',
+        title: 'Что делать с обычными задачами, которые к концу дня остались незавершёнными?',
+        options: ['Утром показывать их в списке «К переносу». Я сама выбираю новые даты для одной или нескольких задач.', 'Автоматически переносить их на следующий рабочий день. Задачи со статусом «Жду данные» оставлять на прежней дате.', 'Оставлять все задачи на прежних датах. Я перенесу нужную задачу вручную из её карточки.'],
+        recommended: 0
+      },
+      {
+        id: 'report-deadline',
+        title: 'Что должно происходить со сроком сдачи, если я переношу работу над отчётом?',
+        options: ['У отчёта две даты. Плановый день работы можно перенести, срок сдачи меняется только при отдельном редактировании.', 'У отчёта только дата сдачи. Подготовку, если нужно, завожу отдельной задачей.', 'У отчёта одна дата. При переносе меняется и день работы, и срок сдачи.'],
+        recommended: 0
+      },
+      {
+        id: 'completed-tasks',
+        title: 'Где показывать задачи после отметки «Готово»?',
+        options: ['В дне, на который они были запланированы. У задачи видна фактическая дата выполнения.', 'Перемещать в день фактического выполнения, если он отличается от запланированного.', 'Убирать из плана дня в отдельный список выполненных задач за месяц.'],
+        recommended: 0
+      },
+      {
+        id: 'interface-detail',
+        title: 'Сколько информации и кнопок нужно видеть сразу?',
+        options: ['Минимум. В календаре видны даты и число задач, остальное открывается по нажатию.', 'В календаре видны ближайшие сроки и несколько задач на день. Подробности и действия открываются в плане дня.', 'Подробный рабочий экран. Сразу видны календарь, план выбранного дня, ближайшие сроки и фильтры по клиенту, исполнителю и статусу.'],
+        recommended: 1
+      },
+      {
+        id: 'colors',
+        title: 'Какую цветовую гамму вы хотите?',
+        options: ['Тёплая светлая. Молочный фон, спокойный зелёный для кнопок и терракотовый для важных отметок.', 'Холодная светлая. Белый фон, приглушённые синие и серо-голубые оттенки.', 'Контрастная светлая. Белый фон, тёмные линии и яркие отметки.', 'Тёмная. Графитовый фон со светлым текстом и цветными отметками.'],
+        recommended: 0
+      },
+      {
+        id: 'today-highlight',
+        title: 'Как выделять сегодняшний день в календаре?',
+        options: ['Цветная рамка вокруг ячейки и заметная подпись «Сегодня», даже когда я открыла другой день.', 'Мягкая заливка всей ячейки и жирное число.', 'Цветной кружок вокруг числа, чтобы отметка занимала меньше места.'],
+        recommended: 0
+      },
+      {
+        id: 'weekend-days',
+        title: 'Какие дни должны получать распорядок выходного?',
+        options: ['Суббота и воскресенье по умолчанию. Любой день можно вручную отметить рабочим или выходным.', 'Суббота и воскресенье, без ручных исключений.', 'Я сама отмечаю выходные на каждый месяц. Суббота и воскресенье заранее не назначаются.'],
+        recommended: 0
+      },
+      {
+        id: 'weekend-family-rest',
+        title: 'Сколько времени заложить на прогулку, семью и отдых в выходной?',
+        options: ['Прогулка 1 час, семья и звонки 1,5 часа, отдых 1 час. Домашние дела планирую отдельно.', 'Прогулка 1,5 часа, семья и звонки 2 часа, отдых 1 час. Домашние дела планирую отдельно.', 'В шаблоне есть эти занятия, а длительность я назначаю на каждый выходной сама.'],
+        recommended: 0
+      },
+      {
+        id: 'weekend-study-exercise',
+        title: 'Сколько учиться и тренироваться в выходной?',
+        options: ['Учёба 2,5 часа, можно частями. Две тренировки по 30 минут.', 'Учёба 3 часа, можно частями. Одна тренировка 30 минут.', 'Учёба 2 часа, можно частями. Тренировки планирую, если удобно.'],
+        recommended: 0
+      },
+      {
+        id: 'weekend-work',
+        title: 'Как учитывать рабочие задачи в выходные?',
+        options: ['Шаблон включает только личные занятия. При необходимости я сама добавляю работу, а сроки отчётности на эти даты видны в календаре.', 'Оставляю в шаблоне один час на срочную работу. Если работы нет, использую это время по своему усмотрению.', 'В календаре видны сроки отчётности, а обычные рабочие задачи можно планировать только на рабочие дни.'],
+        recommended: 0
+      }
+    ];
+
+    const storageKey = 'monthly-planner-questionnaire-part-2-v1';
+    const form = document.querySelector('#questionnaire');
+    const questionList = document.querySelector('#questions');
+    const saveStatus = document.querySelector('#save-status');
+    const resultStatus = document.querySelector('#result-status');
+    const answerCopy = document.querySelector('#answer-copy');
+    const answerText = document.querySelector('#answer-text');
+
+    let savedAnswers = {};
+    try {
+      savedAnswers = JSON.parse(localStorage.getItem(storageKey)) ?? {};
+      saveStatus.textContent = 'Ответы автоматически сохраняются в этом браузере.';
+    } catch {
+      saveStatus.textContent = 'Не удалось прочитать сохранённые ответы. Заполните анкету и скопируйте ответы перед закрытием страницы.';
+    }
+
+    for (const [index, question] of questions.entries()) {
+      const fieldset = document.createElement('fieldset');
+      const legend = document.createElement('legend');
+      legend.textContent = `${index + 1}. ${question.title}`;
+      fieldset.append(legend);
+
+      for (const [optionIndex, option] of question.options.entries()) {
+        const label = document.createElement('label');
+        label.className = 'option';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = question.id;
+        radio.value = String(optionIndex);
+        radio.checked = savedAnswers[question.id]?.choice === radio.value;
+        const caption = document.createElement('span');
+        caption.textContent = option;
+        if (optionIndex === question.recommended) {
+          const badge = document.createElement('span');
+          badge.className = 'recommended';
+          badge.textContent = 'советую';
+          caption.append(' ', badge);
+        }
+        label.append(radio, caption);
+        fieldset.append(label);
+      }
+
+      const commentLabel = document.createElement('label');
+      commentLabel.className = 'comment';
+      commentLabel.textContent = 'Комментарий или свой вариант';
+      const comment = document.createElement('textarea');
+      comment.name = `${question.id}-comment`;
+      comment.rows = 2;
+      comment.value = savedAnswers[question.id]?.comment ?? '';
+      commentLabel.append(comment);
+      fieldset.append(commentLabel);
+      questionList.append(fieldset);
+    }
+
+    function readAnswers() {
+      const values = new FormData(form);
+      return Object.fromEntries(questions.map(({ id }) => [id, {
+        choice: values.get(id),
+        comment: values.get(`${id}-comment`)
+      }]));
+    }
+
+    function saveAnswers(answers) {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(answers));
+        saveStatus.textContent = 'Ответы сохранены в этом браузере.';
+      } catch {
+        saveStatus.textContent = 'Браузер не сохранил ответы. Скопируйте их перед закрытием страницы.';
+      }
+    }
+
+    form.addEventListener('input', () => {
+      saveAnswers(readAnswers());
+      answerCopy.hidden = true;
+      resultStatus.textContent = '';
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const answers = readAnswers();
+      saveAnswers(answers);
+
+      const lines = questions.map((question, index) => {
+        const { choice, comment } = answers[question.id];
+        const parts = [`${index + 1}. ${question.title}`];
+        if (choice !== null) parts.push(`Ответ: ${question.options[Number(choice)]}`);
+        if (comment.trim()) parts.push(`Комментарий: ${comment.trim()}`);
+        if (parts.length === 1) parts.push('Без ответа');
+        return parts.join('\n');
+      });
+      const output = ['Анкета для месячного планировщика — часть 2', ...lines].join('\n\n');
+      answerText.value = output;
+      answerCopy.hidden = false;
+
+      try {
+        await navigator.clipboard.writeText(output);
+        resultStatus.textContent = 'Ответы скопированы. Вставьте их в чат.';
+      } catch {
+        answerText.focus();
+        answerText.select();
+        let copied = false;
+        try {
+          copied = document.execCommand('copy');
+        } catch {
+          // Leave the text selected for manual copying.
+        }
+        resultStatus.textContent = copied
+          ? 'Ответы скопированы. Вставьте их в чат.'
+          : 'Браузер не разрешил автоматическое копирование. Текст выделен, нажмите Ctrl+C или выберите «Копировать».';
+      }
+    });
+  </script>
+</body>
+</html>
