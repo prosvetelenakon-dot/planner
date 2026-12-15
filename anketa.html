@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Анкета для месячного планировщика</title>
+  <style>
+    :root { color-scheme: light; font: 17px/1.55 system-ui, sans-serif; color: #202822; background: #f3f5ef; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 760px; margin: auto; padding: 44px 20px 60px; }
+    h1 { font-size: clamp(1.9rem, 6vw, 2.7rem); line-height: 1.12; margin: 0 0 16px; }
+    p { margin: 0 0 16px; }
+    form { margin-top: 30px; }
+    fieldset { min-width: 0; margin: 0 0 22px; padding: 16px 20px 20px; border: 1px solid #bec9bf; border-radius: 12px; background: #fff; }
+    legend { max-width: 100%; padding: 0 7px; font-weight: 700; line-height: 1.35; }
+    .option { display: flex; align-items: baseline; gap: 9px; padding: 6px 0; cursor: pointer; }
+    input { flex: none; accent-color: #276448; }
+    .recommended { font-size: .83em; font-weight: 700; color: #20573f; background: #e3f1e6; padding: 2px 7px; border-radius: 5px; white-space: nowrap; }
+    .comment { display: block; margin-top: 12px; }
+    textarea { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; border: 1px solid #a5b0a6; border-radius: 6px; font: inherit; color: inherit; resize: vertical; }
+    button { padding: 12px 18px; border: 0; border-radius: 8px; font: inherit; font-weight: 700; color: white; background: #22583e; cursor: pointer; }
+    :focus-visible { outline: 3px solid #2d7755; outline-offset: 3px; }
+    #result-status { margin: 12px 0 0; }
+    #answer-copy { margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Каким будет ваш планировщик</h1>
+    <p>Выберите по одному варианту в каждом вопросе. Если ни один не подходит, напишите свой ответ в комментарии.</p>
+    <p id="save-status" role="status"></p>
+    <form id="questionnaire">
+      <div id="questions"></div>
+      <button type="submit">Я ответил на всё</button>
+      <p id="result-status" role="status"></p>
+      <label id="answer-copy" hidden>Все ответы одним текстом
+        <textarea id="answer-text" rows="9" readonly></textarea>
+      </label>
+    </form>
+    <noscript>Для заполнения и сохранения анкеты включите JavaScript в браузере.</noscript>
+  </main>
+  <script>
+    const questions = [
+      {
+        id: 'view',
+        title: 'Что должно открываться первым?',
+        options: ['Календарь на весь месяц. Нажимаю на дату и вижу план дня.', 'Список дней месяца с задачами под каждой датой.', 'План на сегодня с переходом к месяцу.'],
+        recommended: 0
+      },
+      {
+        id: 'report-source',
+        title: 'Как добавлять сроки сдачи отчётности?',
+        options: ['Вводить сроки самой. Повторяющиеся отчёты копировать, а дату сдачи проверять при переносе.', 'Загружать сроки из моей таблицы.', 'Использовать встроенный календарь сроков. В комментарии укажу виды отчётов и за каких клиентов их сдаю.'],
+        recommended: 0
+      },
+      {
+        id: 'clients',
+        title: 'Как учитывать клиентов?',
+        options: ['Выбирать клиента из своего списка. Для общих и личных задач клиента можно не указывать.', 'Вписывать клиента прямо в название задачи.', 'Вести отдельный календарь на каждого клиента.'],
+        recommended: 0
+      },
+      {
+        id: 'assignees',
+        title: 'Как назначать исполнителей?',
+        options: ['Выбирать одного исполнителя из списка, который я пополняю сама. Поле можно оставить пустым.', 'Вписывать имя исполнителя в каждую задачу.', 'Выбирать из списка одного или нескольких исполнителей.'],
+        recommended: 0
+      },
+      {
+        id: 'task-status',
+        title: 'Как отмечать ход работы?',
+        options: ['Достаточно отметки «Готово».', 'Нужны статусы «Запланировано», «В работе», «Жду данные» и «Готово». Просроченное выделяется автоматически.', 'Для отчётности отдельно отмечаю подготовку, отправку и приём отчёта. Для остальных задач достаточно отметки «Готово».'],
+        recommended: 1
+      },
+      {
+        id: 'deadline-reminders',
+        title: 'За сколько дней показывать ближайшие сроки на странице?',
+        options: ['За 3 дня.', 'За 7 дней.', 'За разное число дней. Хочу настраивать это для каждого отчёта.', 'Мне достаточно отметки в календаре на дату сдачи.'],
+        recommended: 1
+      },
+      {
+        id: 'personal-time',
+        title: 'Как планировать время на учёбу, тренировки, прогулку, дом и звонки?',
+        options: ['Добавлять занятия по шаблону дня и давать мне возможность менять часы и длительность. Учёбу можно делить на части.', 'Показывать занятия и нужную длительность без привязки ко времени. Отмечаю, сколько удалось сделать.', 'Вписывать каждое занятие вручную в нужный день.'],
+        recommended: 0
+      },
+      {
+        id: 'weekends',
+        title: 'Как планировать личные занятия на выходных?',
+        options: ['Как в будни, с возможностью менять отдельные дни.', 'По отдельному шаблону для выходных. В комментарии укажу отличия.', 'Без шаблона. На выходных я заполню план сама.'],
+        recommended: 0
+      },
+      {
+        id: 'home-and-calls',
+        title: 'Как понимать 1–1,5 часа на домашние дела и звонки?',
+        options: ['1–1,5 часа в день суммарно на домашние дела и звонки. Время можно распределять между ними.', '1–1,5 часа в день только на домашние дела. Звонки планирую отдельно.', 'Звонки планирую по отдельным дням. Сколько времени выделять на дом и звонки, напишу в комментарии.'],
+        recommended: 0
+      },
+      {
+        id: 'backup',
+        title: 'Нужна ли резервная копия планировщика?',
+        options: ['Да. Хочу сохранять данные в файл и восстанавливать их из него, например при смене браузера.', 'Нет, мне достаточно хранения в одном браузере.'],
+        recommended: 0
+      }
+    ];
+
+    const storageKey = 'monthly-planner-questionnaire-v1';
+    const form = document.querySelector('#questionnaire');
+    const questionList = document.querySelector('#questions');
+    const saveStatus = document.querySelector('#save-status');
+    const resultStatus = document.querySelector('#result-status');
+    const answerCopy = document.querySelector('#answer-copy');
+    const answerText = document.querySelector('#answer-text');
+
+    let savedAnswers = {};
+    try {
+      savedAnswers = JSON.parse(localStorage.getItem(storageKey)) ?? {};
+      saveStatus.textContent = 'Ответы автоматически сохраняются в этом браузере.';
+    } catch {
+      saveStatus.textContent = 'Не удалось прочитать сохранённые ответы. Заполните анкету и скопируйте ответы перед закрытием страницы.';
+    }
+
+    for (const [index, question] of questions.entries()) {
+      const fieldset = document.createElement('fieldset');
+      const legend = document.createElement('legend');
+      legend.textContent = `${index + 1}. ${question.title}`;
+      fieldset.append(legend);
+
+      for (const [optionIndex, option] of question.options.entries()) {
+        const label = document.createElement('label');
+        label.className = 'option';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = question.id;
+        radio.value = String(optionIndex);
+        radio.checked = savedAnswers[question.id]?.choice === radio.value;
+        const caption = document.createElement('span');
+        caption.textContent = option;
+        if (optionIndex === question.recommended) {
+          const badge = document.createElement('span');
+          badge.className = 'recommended';
+          badge.textContent = 'советую';
+          caption.append(' ', badge);
+        }
+        label.append(radio, caption);
+        fieldset.append(label);
+      }
+
+      const commentLabel = document.createElement('label');
+      commentLabel.className = 'comment';
+      commentLabel.textContent = 'Комментарий или свой вариант';
+      const comment = document.createElement('textarea');
+      comment.name = `${question.id}-comment`;
+      comment.rows = 2;
+      comment.value = savedAnswers[question.id]?.comment ?? '';
+      commentLabel.append(comment);
+      fieldset.append(commentLabel);
+      questionList.append(fieldset);
+    }
+
+    function readAnswers() {
+      const values = new FormData(form);
+      return Object.fromEntries(questions.map(({ id }) => [id, {
+        choice: values.get(id),
+        comment: values.get(`${id}-comment`)
+      }]));
+    }
+
+    function saveAnswers(answers) {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(answers));
+        saveStatus.textContent = 'Ответы сохранены в этом браузере.';
+      } catch {
+        saveStatus.textContent = 'Браузер не сохранил ответы. Скопируйте их перед закрытием страницы.';
+      }
+    }
+
+    form.addEventListener('input', () => {
+      saveAnswers(readAnswers());
+      answerCopy.hidden = true;
+      resultStatus.textContent = '';
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const answers = readAnswers();
+      saveAnswers(answers);
+
+      const lines = questions.map((question, index) => {
+        const { choice, comment } = answers[question.id];
+        const parts = [`${index + 1}. ${question.title}`];
+        if (choice !== null) parts.push(`Ответ: ${question.options[Number(choice)]}`);
+        if (comment.trim()) parts.push(`Комментарий: ${comment.trim()}`);
+        if (parts.length === 1) parts.push('Без ответа');
+        return parts.join('\n');
+      });
+      const output = ['Анкета для месячного планировщика', ...lines].join('\n\n');
+      answerText.value = output;
+      answerCopy.hidden = false;
+
+      try {
+        await navigator.clipboard.writeText(output);
+        resultStatus.textContent = 'Ответы скопированы. Вставьте их в чат.';
+      } catch {
+        answerText.focus();
+        answerText.select();
+        let copied = false;
+        try {
+          copied = document.execCommand('copy');
+        } catch {
+          // Leave the text selected for manual copying.
+        }
+        resultStatus.textContent = copied
+          ? 'Ответы скопированы. Вставьте их в чат.'
+          : 'Браузер не разрешил автоматическое копирование. Текст выделен, нажмите Ctrl+C или выберите «Копировать».';
+      }
+    });
+  </script>
+</body>
+</html>
