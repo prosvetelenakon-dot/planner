@@ -103,6 +103,7 @@
     const year = selected.getFullYear(), month = selected.getMonth();
     monthTitle.textContent = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(selected);
     dayTitle.textContent = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' }).format(selected);
+    dayTitle.dataset.selectedDay = dateKey(selected);
     dayType.textContent = selected.getDay() === 0 || selected.getDay() === 6 ? 'Выходной день' : 'Рабочий день';
     grid.replaceChildren();
     const offset = (new Date(year, month, 1).getDay() + 6) % 7;
@@ -128,9 +129,14 @@
     renderTasks();
   }
   function changeMonth(delta) { selected = new Date(selected.getFullYear(), selected.getMonth() + delta, 1); render(); }
+  function changeDay(delta) { selected = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() + delta); render(); }
+  function goToday() { selected = localDate(); todayKey = dateKey(selected); render(); scheduleRefresh(); }
   document.getElementById('previous').addEventListener('click', () => changeMonth(-1));
   document.getElementById('next').addEventListener('click', () => changeMonth(1));
-  document.getElementById('today').addEventListener('click', () => { selected = localDate(); todayKey = dateKey(selected); render(); scheduleRefresh(); });
+  document.getElementById('today').addEventListener('click', goToday);
+  document.getElementById('previous-day').addEventListener('click', () => changeDay(-1));
+  document.getElementById('next-day').addEventListener('click', () => changeDay(1));
+  document.getElementById('mobile-today').addEventListener('click', goToday);
   function scheduleRefresh() {
     clearTimeout(refreshTimer);
     const now = new Date();

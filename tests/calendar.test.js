@@ -58,6 +58,13 @@ test('календарь работает в локальном файле Edge 
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 1, mobile: false });
   assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
   assert.equal(await evaluate("document.querySelector('.day-plan').getBoundingClientRect().top >= document.querySelector('.calendar').getBoundingClientRect().bottom"), true);
+  assert.equal(await evaluate("document.querySelector('#day-title').dataset.selectedDay"), '2026-12-18');
+  await click('#previous-day'); assert.equal(await evaluate("document.querySelector('#day-title').dataset.selectedDay"), '2026-12-17');
+  await click('#mobile-today'); assert.equal(await evaluate("document.querySelector('#day-title').dataset.selectedDay"), '2026-12-18');
+  for (let i=0;i<14;i++) await click('#next-day');
+  assert.equal(await evaluate("document.querySelector('#day-title').dataset.selectedDay"), '2027-01-01');
+  await click('#previous-day'); assert.equal(await evaluate("document.querySelector('#day-title').dataset.selectedDay"), '2026-12-31');
+  await click('#mobile-today');
 
   // Дальнейшие действия идут через те же формы, которыми пользуется человек.
   const act = async js => { await evaluate(js); await pause(150); };
@@ -84,6 +91,8 @@ test('календарь работает в локальном файле Edge 
   data = await stored(); assert.equal(data.tasks[0].plannedDate, '2026-12-18'); assert.equal(data.tasks[0].note, 'Заметка'); assert.equal(data.tasks[0].clientId, data.clients[0].id);
   assert.equal(data.tasks[1].plannedDate, '2026-12-18');
   assert.equal(await evaluate("document.querySelectorAll('#transfer-list input').length"), 0);
+  await click('#previous-day'); assert.equal(await evaluate("document.querySelectorAll('#day-tasks .task-row').length"),0);
+  await click('#next-day'); assert.equal(await evaluate("document.querySelectorAll('#day-tasks .task-row').length"),2);
   await act("window.confirm=()=>true; [...document.querySelectorAll('#day-tasks .task-row')].find(x=>x.textContent.includes('Без назначений')).click(); document.querySelector('#delete-task').click()");
   assert.equal((await stored()).tasks.length,1);
   await act("document.querySelector('#day-tasks .task-row').click()");
