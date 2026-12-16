@@ -184,7 +184,7 @@ test('планировщик работает в локальном файле �
   // Отчёты: сроки, предупреждения, отметки, копирование и переход даты.
   await act("window.testNow=new Date(2026,11,18,12).valueOf(); window.dispatchEvent(new Event('focus'))");
   const reportFill = (name,value) => fill(`#report-form [name=${name}]`,value);
-  const addReport = async (title,planned,deadline) => { await act("document.querySelector('#add-report').click()"); await act(reportFill('title',title)+reportFill('plannedDate',planned)+reportFill('deadline',deadline)+"document.querySelector('#report-form').requestSubmit()"); };
+  const addReport = async (title,planned,deadline) => { await act("document.querySelector('#add-report').click()"); const assignments = title === 'Основной' ? "document.querySelector('#report-form [name=clientId]').selectedIndex=1; document.querySelector('#report-form [name=assigneeId]').selectedIndex=1; document.querySelector('#report-form [name=note]').value='Важная заметка';" : ''; await act(reportFill('title',title)+reportFill('plannedDate',planned)+reportFill('deadline',deadline)+assignments+"document.querySelector('#report-form').requestSubmit()"); };
   await addReport('Основной','2026-12-16','2026-12-21');
   await addReport('Вчера','2026-12-17','2026-12-17');
   await addReport('Сегодня','2026-12-18','2026-12-18');
@@ -193,6 +193,12 @@ test('планировщик работает в локальном файле �
   assert.equal(await evaluate("document.querySelectorAll('#upcoming-reports [data-report-id]').length"),3);
   assert.equal(await evaluate("document.querySelectorAll('#attention-reports [data-report-id]').length"),2);
   assert.ok(await evaluate("document.querySelector('#attention-reports').textContent.includes('Пропущена подготовка') && document.querySelector('#attention-reports').textContent.includes('Срок сдачи просрочен')"));
+  const overdueId=(await stored()).tasks.find(t=>t.title==='Вчера').id;
+  await act(`document.querySelector('#attention-reports [data-report-id="${overdueId}"]').click(); document.querySelector('#report-form [name=submitted]').checked=true; document.querySelector('#report-form').requestSubmit()`);
+  data=await stored(); assert.equal(data.tasks.find(t=>t.id===overdueId).submittedDate,'2026-12-18'); assert.equal(data.tasks.find(t=>t.id===overdueId).preparedDate,null);
+  assert.equal(await evaluate(`Boolean(document.querySelector('#attention-reports [data-report-id="${overdueId}"]'))`),false);
+  await act(`document.querySelector('[data-date="2026-12-17"]').click(); document.querySelector('#day-deadlines [data-report-id="${overdueId}"]').click(); document.querySelector('#report-form [name=submitted]').checked=false; document.querySelector('#report-form [name=prepared]').checked=true; document.querySelector('#report-form').requestSubmit()`);
+  assert.equal(await evaluate(`document.querySelector('#attention-reports [data-report-id="${overdueId}"]').textContent.includes('Срок сдачи просрочен')`),true);
   const mainId=(await stored()).tasks.find(t=>t.title==='Основной').id;
   await act("document.querySelector('[data-date=\"2026-12-16\"]').click()");
   await drag(`#day-tasks [data-report-id="${mainId}"]`,'[data-date="2026-12-19"]');
@@ -216,8 +222,14 @@ test('планировщик работает в локальном файле �
   data=await stored(); assert.equal(data.tasks.find(t=>t.id===mainId).deadline,'2026-12-21');
   assert.equal(await evaluate(`Boolean(document.querySelector('#attention-reports [data-report-id="${mainId}"]'))`),false);
   await openMain(); await act("document.querySelector('#report-form [name=prepared]').checked=true; document.querySelector('#report-form [name=submitted]').checked=true; document.querySelector('#report-form').requestSubmit()");
+  await act("window.testNow=new Date(2026,11,19,12).valueOf(); window.dispatchEvent(new Event('focus'))");
+  await act(`document.querySelector('[data-date="2026-12-18"]').click(); document.querySelector('#day-tasks [data-report-id="${mainId}"]').click(); document.querySelector('#report-form').requestSubmit()`);
+  data=await stored(); assert.equal(data.tasks.find(t=>t.id===mainId).preparedDate,'2026-12-18'); assert.equal(data.tasks.find(t=>t.id===mainId).submittedDate,'2026-12-18');
+  await act("window.testNow=new Date(2026,11,18,12).valueOf(); window.dispatchEvent(new Event('focus'))");
   await act(`document.querySelector('[data-date="2026-12-18"]').click(); document.querySelector('#day-tasks [data-report-id="${mainId}"]').click(); document.querySelector('#copy-report').click()`);
   assert.equal(await evaluate("document.querySelector('#report-form [name=plannedDate]').value"),''); assert.equal(await evaluate("document.querySelector('#report-form [name=deadline]').value"),''); assert.equal(await evaluate("document.querySelector('#report-form [name=prepared]').checked"),false); assert.equal(await evaluate("document.querySelector('#report-form [name=submitted]').checked"),false);
+  data=await stored(); const source=data.tasks.find(t=>t.id===mainId);
+  assert.equal(await evaluate("document.querySelector('#report-form [name=clientId]').value"),source.clientId); assert.equal(await evaluate("document.querySelector('#report-form [name=assigneeId]').value"),source.assigneeId); assert.equal(await evaluate("document.querySelector('#report-form [name=note]').value"),'Важная заметка');
   await act(reportFill('plannedDate','2026-12-22')+reportFill('deadline','2026-12-21')+"window.confirm=()=>false; document.querySelector('#report-form').requestSubmit()");
   assert.equal(await evaluate("document.querySelector('#report-dialog').open"),true);
   await act("window.confirm=()=>true; document.querySelector('#report-form').requestSubmit()");
