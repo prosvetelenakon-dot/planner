@@ -22,7 +22,7 @@
     if (!data.tasks.every(t => t && nonempty(t.id) && nonempty(t.title) && validDate(t.plannedDate) && typeof t.note === 'string' && (t.clientId === null || data.clients.some(c => c.id === t.clientId)) && (t.assigneeId === null || data.assignees.some(c => c.id === t.assigneeId)) && (t.kind === 'task' ? Object.hasOwn(statusNames, t.status) && (t.status === 'done' ? validDate(t.completedDate) : t.completedDate === null) : t.kind === 'report' && validDate(t.deadline) && (t.preparedDate === null || validDate(t.preparedDate)) && (t.submittedDate === null || validDate(t.submittedDate))))) return false;
     return Object.entries(data.days).every(([date, day]) => validDate(date) && day && [null, 'workday', 'weekend'].includes(day.typeOverride) && (day.personalBlocks === null || Array.isArray(day.personalBlocks) && new Set(day.personalBlocks.map(x => x && x.id)).size === day.personalBlocks.length && day.personalBlocks.every(b => b && nonempty(b.id) && nonempty(b.title) && Number.isInteger(b.durationMinutes) && b.durationMinutes >= 1 && b.durationMinutes <= 1440 && (b.startTime === null || typeof b.startTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime) && Number(b.startTime.slice(0,2))*60 + Number(b.startTime.slice(3)) + b.durationMinutes <= 1440))));
   }
-  function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; $('dialog-reload').hidden = !reload; if ($('task-dialog').open) $('task-error').textContent = message; }
+  function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; $('dialog-reload').hidden = !reload; $('report-reload').hidden = !reload; if ($('task-dialog').open) $('task-error').textContent = message; if ($('report-dialog').open) $('report-error').textContent = message; }
   function loadPlan() {
     try {
       const raw = localStorage.getItem(key), parsed = raw === null ? emptyPlan() : JSON.parse(raw);
@@ -52,18 +52,29 @@
   const ordered = list => [...list].sort((a,b) => (a.status === 'done') - (b.status === 'done') || a.title.localeCompare(b.title, 'ru'));
   const nameOf = (list, id) => list.find(x => x.id === id)?.name;
   const details = t => [statusNames[t.status], nameOf(plan.clients,t.clientId), nameOf(plan.assignees,t.assigneeId)].filter(Boolean).join(' · ');
+  const reportStatus = r => r.submittedDate ? 'Сдан' : r.preparedDate ? 'Подготовлен' : 'К подготовке';
+  const reportWarnings = r => r.submittedDate ? [] : [...(r.deadline < todayKey ? ['Срок сдачи просрочен'] : []), ...(!r.preparedDate && r.plannedDate < todayKey ? ['Пропущена подготовка'] : [])];
+  function reportButton(r, context = '') { const b = document.createElement('button'); b.type = 'button'; b.className = 'task-row'; b.dataset.reportId = r.id; const title = document.createElement('strong'); title.textContent = r.title; const info = document.createElement('small'); info.textContent = [context, `Срок: ${r.deadline}`, reportStatus(r), nameOf(plan.clients,r.clientId), nameOf(plan.assignees,r.assigneeId)].filter(Boolean).join(' · '); b.append(title,info); const warnings = reportWarnings(r); if (warnings.length) { const warning = document.createElement('small'); warning.className = 'report-warning'; warning.textContent = warnings.join(' · '); b.append(warning); } b.addEventListener('click', () => openReport(r)); return b; }
+  function fillReports(element, reports, empty, context = '') { element.replaceChildren(); if (!reports.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = empty; element.append(p); } reports.forEach(r => element.append(reportButton(r,context))); }
   function makeTaskButton(t) { const button = document.createElement('button'); button.className = 'task-row'; button.type = 'button'; button.dataset.taskId = t.id; const title = document.createElement('strong'); title.textContent = t.title; const info = document.createElement('small'); info.textContent = details(t); button.append(title, info); button.addEventListener('click', () => openTask(t)); return button; }
   function renderTasks() {
     const dayTasks = $('day-tasks'); dayTasks.replaceChildren();
-    const tasks = ordered(plan.tasks.filter(t => t.kind === 'task' && t.plannedDate === dateKey(selected)));
+    const tasks = plan.tasks.filter(t => t.plannedDate === dateKey(selected)).sort((a,b) => ((a.kind === 'report' ? !!(a.preparedDate || a.submittedDate) : a.status === 'done') - (b.kind === 'report' ? !!(b.preparedDate || b.submittedDate) : b.status === 'done')) || a.title.localeCompare(b.title,'ru'));
     if (!tasks.length) { const p = document.createElement('p'); p.textContent = 'На этот день пока ничего не запланировано.'; dayTasks.append(p); }
-    tasks.forEach(t => dayTasks.append(makeTaskButton(t)));
+    tasks.forEach(t => dayTasks.append(t.kind === 'report' ? reportButton(t, 'Подготовка') : makeTaskButton(t)));
+    const reports = plan.tasks.filter(t => t.kind === 'report');
+    const byDeadline = (a,b) => a.deadline.localeCompare(b.deadline) || a.title.localeCompare(b.title,'ru');
+    fillReports($('day-deadlines'), reports.filter(r => r.deadline === dateKey(selected)).sort(byDeadline), 'На этот день сроков сдачи пока нет.', 'Срок сдачи');
+    const now = localDate(); now.setDate(now.getDate() + 7); const end = dateKey(now);
+    fillReports($('upcoming-reports'), reports.filter(r => !r.submittedDate && r.deadline >= todayKey && r.deadline <= end).sort(byDeadline), 'Ближайших сроков нет.');
+    fillReports($('attention-reports'), reports.filter(r => reportWarnings(r).length).sort((a,b) => (a.deadline < todayKey ? 0 : 1) - (b.deadline < todayKey ? 0 : 1) || byDeadline(a,b)), 'Нет отчётов, требующих внимания.');
     for (const type of ['clients','assignees']) { const list = $(`${type}-list`); list.replaceChildren(); [...plan[type]].sort((a,b) => a.name.localeCompare(b.name, 'ru')).forEach(item => { const li = document.createElement('li'); li.textContent = item.name; list.append(li); }); }
     const list = $('transfer-list'); list.replaceChildren();
     const overdue = plan.tasks.filter(t => t.kind === 'task' && t.status !== 'done' && t.plannedDate < todayKey).sort((a,b) => a.plannedDate.localeCompare(b.plannedDate) || a.title.localeCompare(b.title,'ru'));
     if (!overdue.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Нет задач для переноса.'; list.append(p); }
     overdue.forEach(t => { const label = document.createElement('label'); label.className = 'transfer-item'; const input = document.createElement('input'); input.type = 'checkbox'; input.value = t.id; input.name = 'task'; input.disabled = !editable; const text = document.createElement('span'); text.textContent = `${t.plannedDate} · ${t.title} · ${details(t)}`; label.append(input,text); list.append(label); });
     $('add-task').disabled = !editable;
+    $('add-report').disabled = !editable;
     document.querySelectorAll('#clients-form input, #clients-form button, #assignees-form input, #assignees-form button, #transfer-form button, #transfer-date').forEach(el => el.disabled = !editable);
   }
   function openTask(task) {
@@ -97,8 +108,34 @@
     if (!ids.length || !validDate(date) || date < dateKey(localDate())) { $('transfer-error').textContent = 'Выберите задачи и дату не раньше сегодняшней.'; return; }
     if (await savePlan({ ...plan, tasks: plan.tasks.map(t => ids.includes(t.id) ? { ...t, plannedDate: date } : t) })) { $('transfer-error').textContent = ''; render(); }
   });
-  $('reload-plan').addEventListener('click', () => { const dirty = $('task-dialog').open || ['clients','assignees'].some(type => $(type + '-form').elements.name.value.trim()) || document.querySelector('#transfer-list input:checked'); if (dirty && !confirm('Отказаться от несохранённых изменений и загрузить актуальный план?')) return; if (loadPlan()) { if ($('task-dialog').open) $('task-dialog').close(); for (const type of ['clients','assignees']) $(type + '-form').reset(); render(); } });
+  $('reload-plan').addEventListener('click', () => { const dirty = $('task-dialog').open || $('report-dialog').open || ['clients','assignees'].some(type => $(type + '-form').elements.name.value.trim()) || document.querySelector('#transfer-list input:checked'); if (dirty && !confirm('Отказаться от несохранённых изменений и загрузить актуальный план?')) return; if (loadPlan()) { if ($('task-dialog').open) $('task-dialog').close(); if ($('report-dialog').open) $('report-dialog').close(); for (const type of ['clients','assignees']) $(type + '-form').reset(); render(); } });
   $('dialog-reload').addEventListener('click', () => $('reload-plan').click());
+  let reportId = null;
+  function openReport(report, copying = false) {
+    reportId = copying ? null : report?.id || null;
+    const form = $('report-form'); form.reset();
+    form.elements.title.value = report?.title || ''; form.elements.plannedDate.value = copying ? '' : report?.plannedDate || dateKey(selected);
+    form.elements.deadline.value = copying ? '' : report?.deadline || ''; form.elements.note.value = report?.note || '';
+    for (const [field,type] of [['clientId','clients'],['assigneeId','assignees']]) { const select = form.elements[field]; select.replaceChildren(new Option('Не выбран','')); [...plan[type]].sort((a,b) => a.name.localeCompare(b.name,'ru')).forEach(item => select.add(new Option(item.name,item.id))); select.value = report?.[field] || ''; }
+    form.elements.prepared.checked = !copying && !!report?.preparedDate; form.elements.submitted.checked = !copying && !!report?.submittedDate;
+    $('prepared-date').textContent = !copying && report?.preparedDate ? `(${report.preparedDate})` : ''; $('submitted-date').textContent = !copying && report?.submittedDate ? `(${report.submittedDate})` : '';
+    $('report-warnings').textContent = !copying && report ? reportWarnings(report).join(' · ') : ''; $('report-error').textContent = '';
+    $('delete-report').hidden = !reportId; $('copy-report').hidden = !reportId; $('delete-report').disabled = !editable; $('copy-report').disabled = !editable; form.querySelector('[type=submit]').disabled = !editable;
+    $('report-dialog').showModal();
+  }
+  $('add-report').addEventListener('click', () => openReport(null));
+  $('cancel-report').addEventListener('click', () => $('report-dialog').close());
+  $('report-reload').addEventListener('click', () => $('reload-plan').click());
+  $('copy-report').addEventListener('click', () => { const report = plan.tasks.find(t => t.id === reportId && t.kind === 'report'); if (report) { $('report-dialog').close(); openReport(report,true); } });
+  $('delete-report').addEventListener('click', async () => { if (reportId && confirm('Удалить этот отчёт?') && await savePlan({ ...plan, tasks: plan.tasks.filter(t => t.id !== reportId) })) { $('report-dialog').close(); render(); } });
+  $('report-form').addEventListener('submit', async event => {
+    event.preventDefault(); const form = event.currentTarget, old = plan.tasks.find(t => t.id === reportId && t.kind === 'report');
+    const title = form.elements.title.value.trim(), plannedDate = form.elements.plannedDate.value, deadline = form.elements.deadline.value;
+    if (!title || !validDate(plannedDate) || !validDate(deadline)) { $('report-error').textContent = 'Укажите название и действительные даты подготовки и сдачи.'; return; }
+    if (plannedDate > deadline && !confirm(`День подготовки ${plannedDate} позже срока сдачи ${deadline}. Сохранить отчёт?`)) return;
+    const report = { id: old?.id || uid(), kind:'report', title, plannedDate, deadline, clientId: form.elements.clientId.value || null, assigneeId: form.elements.assigneeId.value || null, note: form.elements.note.value, preparedDate: form.elements.prepared.checked ? old?.preparedDate || dateKey(localDate()) : null, submittedDate: form.elements.submitted.checked ? old?.submittedDate || dateKey(localDate()) : null };
+    if (await savePlan({ ...plan, tasks: old ? plan.tasks.map(t => t.id === old.id ? report : t) : [...plan.tasks,report] })) { $('report-dialog').close(); render(); }
+  });
   loadPlan();
 
   function render() {
@@ -122,8 +159,13 @@
       if (key === todayKey) { button.classList.add('is-today'); button.setAttribute('aria-current', 'date'); }
       const number = document.createElement('span'); number.className = 'date-number'; number.textContent = day; button.append(number);
       if (key === todayKey) { const label = document.createElement('span'); label.className = 'today-label'; label.textContent = 'Сегодня'; button.append(label); }
-      const entries = ordered(plan.tasks.filter(t => t.kind === 'task' && t.plannedDate === key));
-      entries.slice(0,3).forEach(t => { const line = document.createElement('span'); line.className = 'calendar-task'; line.textContent = `${t.title} · ${statusNames[t.status]}`; button.append(line); });
+      const entries = [];
+      for (const t of plan.tasks) {
+        if (t.kind === 'report' && t.deadline === key) entries.push({ t, deadline: true, done: !!t.submittedDate });
+        if (t.plannedDate === key && (t.kind === 'task' || t.deadline !== key)) entries.push({ t, deadline: false, done: t.kind === 'task' ? t.status === 'done' : !!(t.preparedDate || t.submittedDate) });
+      }
+      entries.sort((a,b) => Number(b.deadline)-Number(a.deadline) || Number(a.done)-Number(b.done) || a.t.title.localeCompare(b.t.title,'ru'));
+      entries.slice(0,3).forEach(({t,deadline}) => { const line = document.createElement('span'); line.className = 'calendar-task'; const warnings = t.kind === 'report' ? reportWarnings(t) : []; if (warnings.length) line.classList.add('report-warning'); line.textContent = [t.title, deadline ? 'Срок сдачи' : '', t.kind === 'task' ? statusNames[t.status] : reportStatus(t), ...warnings].filter(Boolean).join(' · '); line.addEventListener('click', event => { event.stopPropagation(); t.kind === 'report' ? openReport(t) : openTask(t); }); button.append(line); });
       if (entries.length > 3) { const more = document.createElement('span'); more.className = 'calendar-task'; more.textContent = `Ещё ${entries.length - 3}`; button.append(more); }
       button.addEventListener('click', () => { selected = date; render(); grid.querySelector(`[data-date="${key}"]`).focus(); });
       grid.append(button);
@@ -145,7 +187,7 @@
     const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     refreshTimer = setTimeout(refreshToday, Math.min(midnight - now + 50, 2147483647));
   }
-  function refreshToday() { const current = dateKey(localDate()); if (current !== todayKey) { if ($('transfer-date').value === todayKey) $('transfer-date').value = current; todayKey = current; render(); } scheduleRefresh(); }
+  function refreshToday() { const current = dateKey(localDate()); if (current !== todayKey) { if ($('transfer-date').value === todayKey) $('transfer-date').value = current; todayKey = current; render(); if ($('report-dialog').open && reportId) { const report = plan.tasks.find(t => t.id === reportId); if (report) $('report-warnings').textContent = reportWarnings(report).join(' · '); } } scheduleRefresh(); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshToday(); });
   window.addEventListener('focus', refreshToday);
   render(); scheduleRefresh();
