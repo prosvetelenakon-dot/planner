@@ -291,6 +291,25 @@ test('планировщик работает в локальном файле �
   await act("window.confirm=()=>true; document.querySelector('#restore-template').click()");
   assert.equal((await personalValues())[0][1],'150 мин'); assert.equal((await personalValues()).length,4); assert.equal(await evaluate("document.querySelector('#restore-template').hidden"),true);
   assert.deepEqual((await stored()).tasks,priorTasks);
+  // Изменение в другой вкладке не должно затирать введённое личное занятие.
+  await act("document.querySelector('#add-personal').click();" + pf('title','Сохранить ввод') + pf('durationMinutes','30'));
+  await evaluate("{ const p=JSON.parse(localStorage.getItem('monthly-planner-v1')); p.days['2026-12-29']={typeOverride:'weekend',personalBlocks:null}; localStorage.setItem('monthly-planner-v1',JSON.stringify(p)); }");
+  await act("document.querySelector('#personal-form').requestSubmit()");
+  assert.equal(await evaluate("document.querySelector('#personal-dialog').open"),true);
+  assert.equal(await evaluate("document.querySelector('#personal-form [name=title]').value"),'Сохранить ввод');
+  assert.equal(await evaluate("document.querySelector('#personal-reload').hidden"),false);
+  assert.equal((await stored()).days['2026-12-28'].personalBlocks,null);
+  await act("window.confirm=()=>false; document.querySelector('#personal-reload').click()");
+  assert.equal(await evaluate("document.querySelector('#personal-dialog').open"),true);
+  await act("window.confirm=()=>true; document.querySelector('#personal-reload').click()");
+  assert.equal(await evaluate("document.querySelector('#personal-dialog').open"),false);
+  assert.equal((await stored()).days['2026-12-29'].typeOverride,'weekend');
+  // При отказе записи прежние данные сохраняются, а форма остаётся открытой.
+  await act("document.querySelector('#add-personal').click();" + pf('title','Ошибка записи') + pf('durationMinutes','30') + "window.savedPersonalSetItem=Storage.prototype.setItem; Storage.prototype.setItem=function(){throw new Error('quota')}; document.querySelector('#personal-form').requestSubmit()");
+  assert.equal(await evaluate("document.querySelector('#personal-dialog').open"),true);
+  assert.equal(await evaluate("document.querySelector('#personal-form [name=title]').value"),'Ошибка записи');
+  assert.equal((await stored()).days['2026-12-28'].personalBlocks,null);
+  await evaluate("Storage.prototype.setItem=window.savedPersonalSetItem; document.querySelector('#cancel-personal').click()");
   // Повреждённые данные не перезаписываются и отключают изменение плана.
   await evaluate("localStorage.setItem('monthly-planner-v1','{broken')"); await send('Page.reload');
   for(let i=0;i<100 && !(await evaluate("document.querySelector('#notice') && !document.querySelector('#notice').hidden"));i++) await pause(50);
