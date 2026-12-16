@@ -10,6 +10,7 @@
 <body>
   <main class="page">
     <header class="intro"><p class="eyebrow">МЕСТО ДЛЯ ВАШИХ ПЛАНОВ</p><h1>Мой планировщик</h1><p>Месяц перед глазами, день — в деталях.</p></header>
+    <div id="notice" class="notice" role="alert" hidden></div><button id="reload-plan" class="secondary" hidden>Загрузить актуальный план</button>
     <div class="layout">
       <section class="card calendar" aria-label="Календарь">
         <div class="calendar-header"><div><p class="eyebrow">КАЛЕНДАРЬ</p><h2 id="month-title" aria-live="polite"></h2></div><div class="navigation"><button id="previous" class="arrow" aria-label="Предыдущий месяц">&#8592;</button><button id="today" class="today-button">Сегодня</button><button id="next" class="arrow" aria-label="Следующий месяц">&#8594;</button></div></div>
@@ -18,11 +19,16 @@
         <p class="calendar-hint">Выберите день, чтобы увидеть его план</p>
       </section>
       <section class="card day-plan" aria-labelledby="day-title"><p class="eyebrow">ПЛАН ДНЯ</p><h2 id="day-title" aria-live="polite"></h2><p id="day-type" class="day-type"></p>
-        <div class="plan-section"><h3>Рабочие задачи и отчёты</h3><p>На этот день пока ничего не запланировано.</p></div>
+        <div class="plan-section"><div class="section-heading"><h3>Рабочие задачи и отчёты</h3><button id="add-task" class="primary">Добавить задачу</button></div><div id="day-tasks"></div></div>
         <div class="plan-section"><h3>Сроки сдачи</h3><p>На этот день сроков сдачи пока нет.</p></div>
         <div class="plan-section"><h3>Личные занятия</h3><p>Личные занятия появятся на следующем этапе.</p></div>
       </section>
     </div>
+    <div class="lower-layout">
+      <section class="card"><h2>К переносу</h2><p class="muted">Открытые задачи прошлых дней. Выберите задачи и новую дату.</p><form id="transfer-form"><div id="transfer-list"></div><div class="transfer-actions"><label>Новая дата <input id="transfer-date" type="date" required></label><button class="primary" type="submit">Перенести</button></div><p id="transfer-error" class="error" role="alert"></p></form></section>
+      <section class="card"><h2>Справочники</h2><div class="directories"><div><h3>Клиенты</h3><form id="clients-form"><label>Имя клиента <input name="name" maxlength="200"></label><button class="secondary">Добавить</button><p class="error" role="alert"></p></form><ul id="clients-list"></ul></div><div><h3>Исполнители</h3><form id="assignees-form"><label>Имя исполнителя <input name="name" maxlength="200"></label><button class="secondary">Добавить</button><p class="error" role="alert"></p></form><ul id="assignees-list"></ul></div></div></section>
+    </div>
+    <dialog id="task-dialog" aria-labelledby="task-dialog-title"><form id="task-form"><h2 id="task-dialog-title">Задача</h2><label>Название <input name="title" maxlength="200" required></label><label>Плановая дата <input name="plannedDate" type="date" required></label><label>Клиент <select name="clientId"></select></label><label>Исполнитель <select name="assigneeId"></select></label><label>Статус <select name="status"><option value="planned">Запланировано</option><option value="in_progress">В работе</option><option value="waiting">Жду данные</option><option value="done">Готово</option></select></label><label>Заметка <textarea name="note" rows="3"></textarea></label><p id="completed-date" class="muted"></p><p id="task-error" class="error" role="alert"></p><div class="dialog-actions"><button class="primary" type="submit">Сохранить</button><button id="cancel-task" class="secondary" type="button">Отмена</button><button id="delete-task" class="danger" type="button">Удалить</button></div></form></dialog>
   </main>
 </body>
 </html>
