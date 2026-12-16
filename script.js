@@ -10,7 +10,7 @@
   let refreshTimer;
   const key = 'monthly-planner-v1';
   const emptyPlan = () => ({ version: 1, clients: [], assignees: [], tasks: [], days: {} });
-  let plan = emptyPlan(), original = null, editable = false, busy = false, editingId = null;
+  let plan = emptyPlan(), original = null, editable = false, busy = false, editingId = null, storageAvailable = false, canRestore = false, pendingBackup = null;
   const $ = id => document.getElementById(id);
   const statusNames = { planned: 'Запланировано', in_progress: 'В работе', waiting: 'Жду данные', done: 'Готово' };
   const validDate = value => { if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false; const [y,m,d] = value.split('-').map(Number); const dt = new Date(y,m-1,d); return y >= 100 && dt.getFullYear() === y && dt.getMonth() === m-1 && dt.getDate() === d; };
@@ -22,30 +22,36 @@
     if (!data.tasks.every(t => t && nonempty(t.id) && nonempty(t.title) && validDate(t.plannedDate) && typeof t.note === 'string' && (t.clientId === null || data.clients.some(c => c.id === t.clientId)) && (t.assigneeId === null || data.assignees.some(c => c.id === t.assigneeId)) && (t.kind === 'task' ? Object.hasOwn(statusNames, t.status) && (t.status === 'done' ? validDate(t.completedDate) : t.completedDate === null) : t.kind === 'report' && validDate(t.deadline) && (t.preparedDate === null || validDate(t.preparedDate)) && (t.submittedDate === null || validDate(t.submittedDate))))) return false;
     return Object.entries(data.days).every(([date, day]) => validDate(date) && day && [null, 'workday', 'weekend'].includes(day.typeOverride) && (day.personalBlocks === null || Array.isArray(day.personalBlocks) && new Set(day.personalBlocks.map(x => x && x.id)).size === day.personalBlocks.length && day.personalBlocks.every(b => b && nonempty(b.id) && nonempty(b.title) && Number.isInteger(b.durationMinutes) && b.durationMinutes >= 1 && b.durationMinutes <= 1440 && (b.startTime === null || typeof b.startTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime) && Number(b.startTime.slice(0,2))*60 + Number(b.startTime.slice(3)) + b.durationMinutes <= 1440))));
   }
-  function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; $('dialog-reload').hidden = !reload; $('report-reload').hidden = !reload; $('personal-reload').hidden = !reload; if ($('task-dialog').open) $('task-error').textContent = message; if ($('report-dialog').open) $('report-error').textContent = message; if ($('personal-dialog').open) $('personal-error').textContent = message; }
+  function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; $('dialog-reload').hidden = !reload; $('report-reload').hidden = !reload; $('personal-reload').hidden = !reload; $('backup-reload').hidden = !reload; if ($('task-dialog').open) $('task-error').textContent = message; if ($('report-dialog').open) $('report-error').textContent = message; if ($('personal-dialog').open) $('personal-error').textContent = message; if ($('backup-dialog').open) $('backup-error').textContent = message; }
+  const locksAvailable = () => !!navigator.locks && typeof navigator.locks.request === 'function';
+  function updateBackupControls() { $('backup-export').disabled = !storageAvailable; $('backup-dialog-export').disabled = !storageAvailable; $('backup-import').disabled = !canRestore; $('backup-confirm').disabled = !canRestore; }
   function loadPlan() {
+    let raw;
     try {
-      const raw = localStorage.getItem(key), parsed = raw === null ? emptyPlan() : JSON.parse(raw);
+      raw = localStorage.getItem(key); storageAvailable = true; original = raw; canRestore = locksAvailable();
+      const parsed = raw === null ? emptyPlan() : JSON.parse(raw);
       if (!validPlan(parsed)) throw new Error('invalid');
-      original = raw; plan = parsed; editable = !!navigator.locks && typeof navigator.locks.request === 'function';
+      plan = parsed; editable = canRestore; updateBackupControls();
       showNotice(editable ? '' : 'Блокировка записи недоступна. План открыт только для просмотра.');
       return true;
     } catch (error) {
-      editable = false;
-      showNotice(error instanceof SyntaxError || error.message === 'invalid' ? 'Сохранённый план повреждён или имеет неподдерживаемый формат. Данные не изменены.' : 'Хранилище недоступно. План открыт только для просмотра.');
+      editable = false; const invalid = error instanceof SyntaxError || error.message === 'invalid';
+      if (!invalid) { storageAvailable = false; canRestore = false; }
+      updateBackupControls();
+      showNotice(invalid ? 'Сохранённый план повреждён или имеет неподдерживаемый формат. Данные не изменены. Вы можете восстановить план из проверенной копии.' : 'Хранилище недоступно. План открыт только для просмотра.');
       return false;
     }
   }
-  async function savePlan(next) {
-    if (!editable || busy) return false;
+  async function savePlan(next, restoring = false) {
+    if ((!editable && !(restoring && canRestore)) || busy) return false;
     busy = true; let locked = false;
     try {
       return await navigator.locks.request('monthly-planner-v1-write', { mode: 'exclusive' }, async () => {
         locked = true;
         if (localStorage.getItem(key) !== original) { showNotice('План изменился в другой вкладке. Загрузите актуальные данные и повторите действие.', true); return false; }
-        const raw = JSON.stringify(next); localStorage.setItem(key, raw); original = raw; plan = next; showNotice(''); return true;
+        const raw = JSON.stringify(next); localStorage.setItem(key, raw); original = raw; plan = next; editable = true; showNotice(''); return true;
       });
-    } catch (error) { if (!locked) { editable = false; renderTasks(); renderPersonal(); } showNotice('Не удалось сохранить изменения: хранилище или блокировка недоступны. Прежний план сохранён.'); return false; }
+    } catch (error) { if (!locked) { editable = false; canRestore = false; updateBackupControls(); renderTasks(); renderPersonal(); } showNotice('Не удалось сохранить изменения: хранилище или блокировка недоступны. Прежний план сохранён.'); return false; }
     finally { busy = false; }
   }
   const uid = () => crypto.randomUUID();
@@ -125,7 +131,7 @@
     if (!ids.length || !validDate(date) || date < dateKey(localDate())) { $('transfer-error').textContent = 'Выберите задачи и дату не раньше сегодняшней.'; return; }
     if (await savePlan({ ...plan, tasks: plan.tasks.map(t => ids.includes(t.id) ? { ...t, plannedDate: date } : t) })) { $('transfer-error').textContent = ''; render(); }
   });
-  $('reload-plan').addEventListener('click', () => { const dirty = $('task-dialog').open || $('report-dialog').open || $('personal-dialog').open || ['clients','assignees'].some(type => $(type + '-form').elements.name.value.trim()) || document.querySelector('#transfer-list input:checked'); if (dirty && !confirm('Отказаться от несохранённых изменений и загрузить актуальный план?')) return; if (loadPlan()) { if ($('task-dialog').open) $('task-dialog').close(); if ($('report-dialog').open) $('report-dialog').close(); if ($('personal-dialog').open) $('personal-dialog').close(); for (const type of ['clients','assignees']) $(type + '-form').reset(); render(); } });
+  $('reload-plan').addEventListener('click', () => { const dirty = $('task-dialog').open || $('report-dialog').open || $('personal-dialog').open || $('backup-dialog').open || ['clients','assignees'].some(type => $(type + '-form').elements.name.value.trim()) || document.querySelector('#transfer-list input:checked'); if (dirty && !confirm('Отказаться от несохранённых изменений и загрузить актуальный план?')) return; if (loadPlan()) { if ($('task-dialog').open) $('task-dialog').close(); if ($('report-dialog').open) $('report-dialog').close(); if ($('personal-dialog').open) $('personal-dialog').close(); if ($('backup-dialog').open) $('backup-dialog').close(); pendingBackup = null; for (const type of ['clients','assignees']) $(type + '-form').reset(); render(); } });
   $('dialog-reload').addEventListener('click', () => $('reload-plan').click());
   let reportId = null;
   function openReport(report, copying = false) {
@@ -189,6 +195,29 @@
     const updated = personalId ? blocks.map(item => item.id === personalId ? block : item) : [...blocks,block];
     if (await updateDay(date,{ ...day, personalBlocks: updated })) { $('personal-dialog').close(); render(); }
   });
+  function exportBackup() {
+    try {
+      const raw = localStorage.getItem(key), data = raw === null ? emptyPlan() : JSON.parse(raw);
+      if (!validPlan(data)) throw new Error('invalid');
+      const blob = new Blob([JSON.stringify(data,null,2)], { type:'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob), link = document.createElement('a'); link.href = url; link.download = `планировщик-${dateKey(localDate())}.json`; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) { showNotice('Не удалось сохранить копию: данные не читаются или хранилище недоступно.'); }
+  }
+  $('backup-export').addEventListener('click', exportBackup);
+  $('backup-dialog-export').addEventListener('click', exportBackup);
+  $('backup-import').addEventListener('click', () => $('backup-file').click());
+  $('backup-file').addEventListener('change', async event => {
+    const file = event.target.files[0]; event.target.value = ''; if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!validPlan(data)) throw new Error('invalid');
+      pendingBackup = data; $('backup-name').textContent = `Файл: ${file.name}`; $('backup-error').textContent = ''; $('backup-reload').hidden = true; $('backup-dialog').showModal();
+    } catch (error) { pendingBackup = null; showNotice('Файл не подходит: проверьте формат, версию, даты и связанные записи. Текущий план не изменён.'); }
+  });
+  $('backup-cancel').addEventListener('click', () => { pendingBackup = null; $('backup-dialog').close(); });
+  $('backup-dialog').addEventListener('cancel', () => { pendingBackup = null; });
+  $('backup-reload').addEventListener('click', () => $('reload-plan').click());
+  $('backup-confirm').addEventListener('click', async () => { if (pendingBackup && await savePlan(pendingBackup, true)) { pendingBackup = null; $('backup-dialog').close(); updateBackupControls(); render(); } });
   loadPlan();
 
   function render() {

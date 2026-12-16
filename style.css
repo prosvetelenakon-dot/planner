@@ -6,3 +6,4 @@
 .draggable-task{cursor:grab}.draggable-task:active{cursor:grabbing}.date-button.drop-target{outline:3px solid #527b5d;outline-offset:-3px;background:#e0efe0}
 .calendar-task{white-space:normal;overflow:visible;overflow-wrap:anywhere;text-overflow:clip}
 .day-type-choice{margin-top:8px;max-width:210px;color:#58745c}.personal-row{display:flex;justify-content:space-between;gap:12px;align-items:center}.personal-row strong{overflow-wrap:anywhere}
+.backup-controls{margin:-10px 0 24px}.backup-controls button{margin:0 8px 8px 0}.backup-controls p{margin:0;line-height:1.5}

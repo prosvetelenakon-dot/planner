@@ -1,0 +1,120 @@
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const browserPath = process.env.EDGE_PATH || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const root = path.resolve(__dirname, '..');
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'planner-restart-'));
+const children = new Set();
+after(() => { for (const child of children) child.kill(); });
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function launch(profile, file) {
+  fs.mkdirSync(profile, { recursive: true });
+  const active = path.join(profile, 'DevToolsActivePort');
+  const old = fs.existsSync(active) ? fs.readFileSync(active,'utf8') : null;
+  const child = spawn(browserPath, ['--headless=new','--disable-gpu','--disable-extensions','--no-first-run','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'], {stdio:'ignore'});
+  children.add(child);
+  let port;
+  for (let i=0;i<200;i++) { if (fs.existsSync(active)) { const info=fs.readFileSync(active,'utf8'); if (info && info!==old) { port=info.split('\n')[0]; break; } } await pause(50); }
+  assert.ok(port, 'Браузер запущен с отдельным профилем');
+  await pause(1000);
+  const pages=await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+  const socket=new WebSocket(pages.find(p=>p.type==='page' && p.url==='about:blank').webSocketDebuggerUrl);
+  await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});
+  let id=0; const pending=new Map();
+  socket.onmessage=event=>{const msg=JSON.parse(event.data); if(msg.id && pending.has(msg.id)){const p=pending.get(msg.id);pending.delete(msg.id);clearTimeout(p.timer); msg.error?p.reject(new Error(msg.error.message)):p.resolve(msg.result);}};
+  const send=(method,params={})=>new Promise((resolve,reject)=>{const n=++id,timer=setTimeout(()=>reject(new Error(`Тайм-аут ${method}`)),15000); pending.set(n,{resolve,reject,timer});socket.send(JSON.stringify({id:n,method,params}));});
+  const evalPage=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true}); if(r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);return r.result.value;};
+  await send('Page.enable'); await send('Page.navigate',{url:pathToFileURL(file).href});
+  for(let i=0;i<200 && !(await evalPage("Boolean(document.querySelector('[data-date]'))"));i++) await pause(50);
+  assert.equal(await evalPage("Boolean(document.querySelector('[data-date]'))"),true);
+  return { child, socket, send, evalPage, port, active };
+}
+async function closeBrowser(session) {
+  const address=fs.readFileSync(session.active,'utf8').split('\n')[1].trim();
+  const control=new WebSocket(`ws://127.0.0.1:${session.port}${address}`);
+  await new Promise((resolve,reject)=>{control.onopen=resolve;control.onerror=reject;});
+  const exit = session.child.exitCode !== null ? Promise.resolve() : new Promise(resolve => session.child.once('exit',resolve));
+  control.send(JSON.stringify({id:1,method:'Browser.close'}));
+  await Promise.race([exit,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Браузер не закрылся')),15000))]);
+  control.close();
+  session.socket.close(); children.delete(session.child);
+}
+
+test('копия переживает закрытие браузера и перенос в новый профиль', async () => {
+  const profile=path.join(temp,'profile'), backupDir=path.join(temp,'downloads'); fs.mkdirSync(backupDir);
+  const originalFile=path.join(root,'index.html');
+  let session=await launch(profile,originalFile);
+  const date=await session.evalPage("(() => {const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})()");
+  const fixture={version:1,clients:[],assignees:[],tasks:[{id:'task',kind:'task',title:'Проверка сохранения',plannedDate:date,clientId:null,assigneeId:null,note:'',status:'planned',completedDate:null},{id:'report',kind:'report',title:'Проверка отчёта',plannedDate:date,deadline:date,clientId:null,assigneeId:null,note:'',preparedDate:date,submittedDate:null}],days:{[date]:{typeOverride:null,personalBlocks:[{id:'personal',title:'Проверка занятия',durationMinutes:45,startTime:null}]}}};
+  await session.evalPage(`localStorage.setItem('monthly-planner-v1',${JSON.stringify(JSON.stringify(fixture))})`);
+  await session.send('Page.reload');
+  for(let i=0;i<100 && !(await session.evalPage("Boolean(document.querySelector('#day-tasks [data-task-id=task]'))"));i++) await pause(50);
+  assert.equal(await session.evalPage("Boolean(document.querySelector('#day-tasks [data-task-id=task]'))"),true);
+  const address=fs.readFileSync(session.active,'utf8').split('\n')[1].trim();
+  const downloads=new WebSocket(`ws://127.0.0.1:${session.port}${address}`);
+  await new Promise((resolve,reject)=>{downloads.onopen=resolve;downloads.onerror=reject;});
+  let finishDownload;
+  const completed=new Promise(resolve=>{finishDownload=resolve;});
+  const configured=new Promise((resolve,reject)=>{downloads.onmessage=event=>{const msg=JSON.parse(event.data); if(msg.id===1) msg.error?reject(new Error(msg.error.message)):resolve(); if(msg.method==='Browser.downloadProgress' && msg.params.state==='completed') finishDownload();};});
+  downloads.send(JSON.stringify({id:1,method:'Browser.setDownloadBehavior',params:{behavior:'allow',downloadPath:backupDir,eventsEnabled:true}})); await configured;
+  await session.evalPage("document.querySelector('#backup-export').click()");
+  await Promise.race([completed,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Копия не завершила скачивание')),15000))]); downloads.close();
+  const backup=path.join(backupDir,`планировщик-${date}.json`);
+  for(let i=0;i<100 && !fs.existsSync(backup);i++) await pause(50);
+  assert.deepEqual(JSON.parse(fs.readFileSync(backup,'utf8')),fixture);
+  // Вторая настоящая вкладка изменяет план после выбора файла, до подтверждения замены.
+  const firstInput=await session.send('Runtime.evaluate',{expression:"document.querySelector('#backup-file')"});
+  await session.send('DOM.setFileInputFiles',{objectId:firstInput.result.objectId,files:[backup]});
+  for(let i=0;i<100 && !(await session.evalPage("document.querySelector('#backup-dialog').open"));i++) await pause(50);
+  const target=await session.send('Target.createTarget',{url:pathToFileURL(originalFile).href});
+  let second;
+  for(let i=0;i<100 && !second;i++){second=(await(await fetch(`http://127.0.0.1:${session.port}/json`)).json()).find(p=>p.id===target.targetId);if(!second) await pause(50);}
+  const secondSocket=new WebSocket(second.webSocketDebuggerUrl); await new Promise((resolve,reject)=>{secondSocket.onopen=resolve;secondSocket.onerror=reject;});
+  let secondId=0; const waiting=new Map(); secondSocket.onmessage=event=>{const msg=JSON.parse(event.data);if(msg.id&&waiting.has(msg.id)){const p=waiting.get(msg.id);waiting.delete(msg.id);msg.error?p.reject(new Error(msg.error.message)):p.resolve(msg.result);}};
+  const secondSend=(method,params={})=>new Promise((resolve,reject)=>{const id=++secondId;waiting.set(id,{resolve,reject});secondSocket.send(JSON.stringify({id,method,params}));});
+  const secondEval=async expression=>{const r=await secondSend('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails) throw new Error(r.exceptionDetails.text);return r.result.value;};
+  for(let i=0;i<100 && !(await secondEval("Boolean(document.querySelector('[data-date]'))"));i++) await pause(50);
+  await secondEval("document.querySelector('#clients-form input').value='Новое имя'; document.querySelector('#clients-form').requestSubmit()");
+  for(let i=0;i<100 && !(await secondEval("JSON.parse(localStorage.getItem('monthly-planner-v1')).clients.length"));i++) await pause(50);
+  assert.equal(await secondEval("JSON.parse(localStorage.getItem('monthly-planner-v1')).clients.length"),1);
+  await session.evalPage("document.querySelector('#backup-confirm').click()");
+  for(let i=0;i<100 && await session.evalPage("document.querySelector('#backup-reload').hidden");i++) await pause(50);
+  assert.equal(await session.evalPage("document.querySelector('#backup-dialog').open"),true);
+  assert.equal(await session.evalPage("JSON.parse(localStorage.getItem('monthly-planner-v1')).clients.length"),1);
+  await session.evalPage("window.confirm=()=>true; document.querySelector('#backup-reload').click()");
+  assert.equal(await session.evalPage("document.querySelector('#backup-dialog').open"),false);
+  const again=await session.send('Runtime.evaluate',{expression:"document.querySelector('#backup-file')"});
+  await session.send('DOM.setFileInputFiles',{objectId:again.result.objectId,files:[backup]});
+  for(let i=0;i<100 && !(await session.evalPage("document.querySelector('#backup-dialog').open"));i++) await pause(50);
+  await session.evalPage("document.querySelector('#backup-confirm').click()");
+  for(let i=0;i<100 && await session.evalPage("document.querySelector('#backup-dialog').open");i++) await pause(50);
+  assert.deepEqual(await session.evalPage("JSON.parse(localStorage.getItem('monthly-planner-v1'))"),fixture);
+  secondSocket.close();
+  await closeBrowser(session);
+  session=await launch(profile,originalFile);
+  assert.deepEqual(await session.evalPage("JSON.parse(localStorage.getItem('monthly-planner-v1'))"),fixture);
+  assert.equal(await session.evalPage("Boolean(document.querySelector('#day-tasks [data-task-id=task]'))"),true);
+  assert.equal(await session.evalPage("document.querySelector('#day-tasks [data-report-id=report]').textContent.includes('Подготовлен')"),true);
+  assert.equal(await session.evalPage("Boolean(document.querySelector('#personal-list [data-personal-id=personal]'))"),true);
+  await closeBrowser(session);
+  const copied=path.join(temp,'copied'); fs.mkdirSync(copied);
+  assert.equal(fs.existsSync(backup),true,'Скачанная копия остаётся на диске после закрытия браузера');
+  for(const name of ['index.html','style.css','script.js']) fs.copyFileSync(path.join(root,name),path.join(copied,name));
+  session=await launch(path.join(temp,'new-profile'),path.join(copied,'index.html'));
+  const input=await session.send('Runtime.evaluate',{expression:"document.querySelector('#backup-file')"});
+  await session.send('DOM.setFileInputFiles',{objectId:input.result.objectId,files:[backup]});
+  for(let i=0;i<100 && !(await session.evalPage("document.querySelector('#backup-dialog').open"));i++) await pause(50);
+  assert.equal(await session.evalPage("document.querySelector('#backup-dialog').open"),true,await session.evalPage("document.querySelector('#notice').textContent"));
+  await session.evalPage("document.querySelector('#backup-confirm').click()");
+  for(let i=0;i<100 && !(await session.evalPage("Boolean(document.querySelector('#day-tasks [data-task-id=task]'))"));i++) await pause(50);
+  assert.deepEqual(await session.evalPage("JSON.parse(localStorage.getItem('monthly-planner-v1'))"),fixture);
+  assert.equal(await session.evalPage("document.querySelector('#day-tasks [data-report-id=report]').textContent.includes('Подготовлен')"),true);
+  assert.equal(await session.evalPage("Boolean(document.querySelector('#personal-list [data-personal-id=personal]'))"),true);
+  await closeBrowser(session);
+});

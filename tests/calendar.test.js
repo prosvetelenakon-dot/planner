@@ -56,6 +56,7 @@ test('планировщик работает в локальном файле �
   assert.equal(await evaluate("document.querySelector('[aria-current=date]').dataset.date"), '2026-12-18');
   await click('#today'); assert.equal(await selected(), '2026-12-18');
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate('window.scrollTo(0, 0)');
   assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
   assert.equal(await evaluate("document.querySelector('.day-plan').getBoundingClientRect().top >= document.querySelector('.calendar').getBoundingClientRect().bottom"), true);
   assert.equal(await evaluate("document.querySelector('#day-title').dataset.selectedDay"), '2026-12-18');
@@ -173,11 +174,13 @@ test('планировщик работает в локальном файле �
   const noLocks = await send('Page.addScriptToEvaluateOnNewDocument', { source: "window.testMode='noLocks'; Object.defineProperty(navigator,'locks',{value:undefined,configurable:true})" });
   await send('Page.reload'); for(let i=0;i<100 && !(await evaluate("window.testMode==='noLocks' && Boolean(document.querySelector('[data-date]'))"));i++) await pause(50);
   assert.equal(await evaluate("document.querySelector('#add-task').disabled"),true);
+  assert.equal(await evaluate("document.querySelector('#backup-import').disabled"),true); assert.equal(await evaluate("document.querySelector('#backup-export').disabled"),false);
   assert.equal((await stored()).tasks.length,2);
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: noLocks.identifier });
   const noStorage = await send('Page.addScriptToEvaluateOnNewDocument', { source: "window.testMode='noStorage'; Storage.prototype.getItem=function(){throw new Error('denied')}" });
   await send('Page.reload'); for(let i=0;i<100 && !(await evaluate("window.testMode==='noStorage' && Boolean(document.querySelector('[data-date]'))"));i++) await pause(50);
   assert.equal(await evaluate("document.querySelector('#add-task').disabled"),true);
+  assert.equal(await evaluate("document.querySelector('#backup-import').disabled"),true); assert.equal(await evaluate("document.querySelector('#backup-export').disabled"),true);
   assert.equal(await evaluate("Boolean(document.querySelector('[data-date]'))"),true);
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: noStorage.identifier });
   await send('Page.reload'); for(let i=0;i<100 && !(await evaluate("!window.testMode && Boolean(document.querySelector('[data-date]'))"));i++) await pause(50);
@@ -310,8 +313,44 @@ test('планировщик работает в локальном файле �
   assert.equal(await evaluate("document.querySelector('#personal-form [name=title]').value"),'Ошибка записи');
   assert.equal((await stored()).days['2026-12-28'].personalBlocks,null);
   await evaluate("Storage.prototype.setItem=window.savedPersonalSetItem; document.querySelector('#cancel-personal').click()");
+  // Выгрузка и восстановление через настоящие элементы выбора и скачивания файлов.
+  await send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:profile});
+  const exportedDate=await evaluate("new Date().getFullYear()+'-'+String(new Date().getMonth()+1).padStart(2,'0')+'-'+String(new Date().getDate()).padStart(2,'0')");
+  const backupPath=path.join(profile,`планировщик-${exportedDate}.json`);
+  const savedPlan=await stored();
+  await click('#backup-export');
+  for(let i=0;i<100 && !fs.existsSync(backupPath);i++) await pause(50);
+  assert.ok(fs.existsSync(backupPath),'Копия скачана с датой в имени');
+  assert.deepEqual(JSON.parse(fs.readFileSync(backupPath,'utf8')),savedPlan);
+  await act(fill('#clients-form input','После копии')+"document.querySelector('#clients-form').requestSubmit()");
+  const beforeRestore=await stored(); assert.equal(beforeRestore.clients.length,savedPlan.clients.length+1);
+  const selectBackup = async file => { const result=await send('Runtime.evaluate',{expression:"document.querySelector('#backup-file')"}); await send('DOM.setFileInputFiles',{objectId:result.result.objectId,files:[file]}); await pause(250); };
+  let invalid = structuredClone(savedPlan); invalid.version=999;
+  const invalids=[['syntax','{broken'],['version',JSON.stringify(invalid)]];
+  invalid=structuredClone(savedPlan); invalid.tasks[0].plannedDate='2026-02-30'; invalids.push(['date',JSON.stringify(invalid)]);
+  invalid=structuredClone(savedPlan); invalid.clients.push(structuredClone(invalid.clients[0])); invalids.push(['duplicate',JSON.stringify(invalid)]);
+  invalid=structuredClone(savedPlan); invalid.tasks[0].clientId='несуществующий'; invalids.push(['reference',JSON.stringify(invalid)]);
+  for (const [name,contents] of invalids) { const file=path.join(profile,`invalid-${name}.json`); fs.writeFileSync(file,contents); await selectBackup(file); assert.equal(await evaluate("document.querySelector('#backup-dialog').open"),false); assert.deepEqual(await stored(),beforeRestore); }
+  await selectBackup(backupPath); assert.equal(await evaluate("document.querySelector('#backup-dialog').open"),true);
+  await act("document.querySelector('#backup-cancel').click()"); assert.deepEqual(await stored(),beforeRestore);
+  await selectBackup(backupPath); await act("document.querySelector('#backup-confirm').click()"); assert.deepEqual(await stored(),savedPlan);
+  // Ошибка записи и конфликт в момент подтверждения не заменяют план.
+  await selectBackup(backupPath);
+  await act("window.savedBackupSetItem=Storage.prototype.setItem; Storage.prototype.setItem=function(){throw new Error('quota')}; document.querySelector('#backup-confirm').click()");
+  assert.deepEqual(await stored(),savedPlan); assert.equal(await evaluate("document.querySelector('#backup-dialog').open"),true);
+  await act("Storage.prototype.setItem=window.savedBackupSetItem; document.querySelector('#backup-cancel').click()");
+  await selectBackup(backupPath);
+  await evaluate("{ const p=JSON.parse(localStorage.getItem('monthly-planner-v1')); p.clients.push({id:'external-client',name:'Другая вкладка'}); localStorage.setItem('monthly-planner-v1',JSON.stringify(p)); }");
+  const externalPlan=await stored();
+  await act("document.querySelector('#backup-confirm').click()"); assert.deepEqual(await stored(),externalPlan);
+  assert.equal(await evaluate("document.querySelector('#backup-dialog').open"),true); assert.equal(await evaluate("document.querySelector('#backup-reload').hidden"),false);
+  await act("window.confirm=()=>true; document.querySelector('#backup-reload').click()"); assert.equal(await evaluate("document.querySelector('#backup-dialog').open"),false);
+  await selectBackup(backupPath); await act("document.querySelector('#backup-confirm').click()"); assert.deepEqual(await stored(),savedPlan);
   // Повреждённые данные не перезаписываются и отключают изменение плана.
   await evaluate("localStorage.setItem('monthly-planner-v1','{broken')"); await send('Page.reload');
   for(let i=0;i<100 && !(await evaluate("document.querySelector('#notice') && !document.querySelector('#notice').hidden"));i++) await pause(50);
   assert.equal(await evaluate("localStorage.getItem('monthly-planner-v1')"),'{broken'); assert.equal(await evaluate("document.querySelector('#add-task').disabled"),true);
+  assert.equal(await evaluate("document.querySelector('#backup-import').disabled"),false);
+  await selectBackup(backupPath); await act("document.querySelector('#backup-confirm').click()");
+  assert.deepEqual(await stored(),savedPlan); assert.equal(await evaluate("document.querySelector('#add-task').disabled"),false);
 });
