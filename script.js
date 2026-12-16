@@ -81,7 +81,7 @@
     tasks.forEach(t => dayTasks.append(t.kind === 'report' ? reportButton(t, 'Подготовка') : makeTaskButton(t)));
     const reports = plan.tasks.filter(t => t.kind === 'report');
     const byDeadline = (a,b) => a.deadline.localeCompare(b.deadline) || a.title.localeCompare(b.title,'ru');
-    fillReports($('day-deadlines'), reports.filter(r => r.deadline === dateKey(selected)).sort(byDeadline), 'На этот день сроков сдачи пока нет.', 'Срок сдачи');
+    fillReports($('day-deadlines'), reports.filter(r => r.deadline === dateKey(selected)).sort(byDeadline), 'На этот день сроков сдачи отчётов нет.', 'Срок сдачи');
     const now = localDate(); now.setDate(now.getDate() + 7); const end = dateKey(now);
     fillReports($('upcoming-reports'), reports.filter(r => !r.submittedDate && r.deadline >= todayKey && r.deadline <= end).sort(byDeadline), 'Ближайших сроков нет.');
     fillReports($('attention-reports'), reports.filter(r => reportWarnings(r).length).sort((a,b) => (a.deadline < todayKey ? 0 : 1) - (b.deadline < todayKey ? 0 : 1) || byDeadline(a,b)), 'Нет отчётов, требующих внимания.');
