@@ -22,7 +22,7 @@
     if (!data.tasks.every(t => t && nonempty(t.id) && nonempty(t.title) && validDate(t.plannedDate) && typeof t.note === 'string' && (t.clientId === null || data.clients.some(c => c.id === t.clientId)) && (t.assigneeId === null || data.assignees.some(c => c.id === t.assigneeId)) && (t.kind === 'task' ? Object.hasOwn(statusNames, t.status) && (t.status === 'done' ? validDate(t.completedDate) : t.completedDate === null) : t.kind === 'report' && validDate(t.deadline) && (t.preparedDate === null || validDate(t.preparedDate)) && (t.submittedDate === null || validDate(t.submittedDate))))) return false;
     return Object.entries(data.days).every(([date, day]) => validDate(date) && day && [null, 'workday', 'weekend'].includes(day.typeOverride) && (day.personalBlocks === null || Array.isArray(day.personalBlocks) && new Set(day.personalBlocks.map(x => x && x.id)).size === day.personalBlocks.length && day.personalBlocks.every(b => b && nonempty(b.id) && nonempty(b.title) && Number.isInteger(b.durationMinutes) && b.durationMinutes >= 1 && b.durationMinutes <= 1440 && (b.startTime === null || typeof b.startTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime) && Number(b.startTime.slice(0,2))*60 + Number(b.startTime.slice(3)) + b.durationMinutes <= 1440))));
   }
-  function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; $('dialog-reload').hidden = !reload; $('report-reload').hidden = !reload; if ($('task-dialog').open) $('task-error').textContent = message; if ($('report-dialog').open) $('report-error').textContent = message; }
+  function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; $('dialog-reload').hidden = !reload; $('report-reload').hidden = !reload; $('personal-reload').hidden = !reload; if ($('task-dialog').open) $('task-error').textContent = message; if ($('report-dialog').open) $('report-error').textContent = message; if ($('personal-dialog').open) $('personal-error').textContent = message; }
   function loadPlan() {
     try {
       const raw = localStorage.getItem(key), parsed = raw === null ? emptyPlan() : JSON.parse(raw);
@@ -45,7 +45,7 @@
         if (localStorage.getItem(key) !== original) { showNotice('План изменился в другой вкладке. Загрузите актуальные данные и повторите действие.', true); return false; }
         const raw = JSON.stringify(next); localStorage.setItem(key, raw); original = raw; plan = next; showNotice(''); return true;
       });
-    } catch (error) { if (!locked) { editable = false; renderTasks(); } showNotice('Не удалось сохранить изменения: хранилище или блокировка недоступны. Прежний план сохранён.'); return false; }
+    } catch (error) { if (!locked) { editable = false; renderTasks(); renderPersonal(); } showNotice('Не удалось сохранить изменения: хранилище или блокировка недоступны. Прежний план сохранён.'); return false; }
     finally { busy = false; }
   }
   const uid = () => crypto.randomUUID();
@@ -125,7 +125,7 @@
     if (!ids.length || !validDate(date) || date < dateKey(localDate())) { $('transfer-error').textContent = 'Выберите задачи и дату не раньше сегодняшней.'; return; }
     if (await savePlan({ ...plan, tasks: plan.tasks.map(t => ids.includes(t.id) ? { ...t, plannedDate: date } : t) })) { $('transfer-error').textContent = ''; render(); }
   });
-  $('reload-plan').addEventListener('click', () => { const dirty = $('task-dialog').open || $('report-dialog').open || ['clients','assignees'].some(type => $(type + '-form').elements.name.value.trim()) || document.querySelector('#transfer-list input:checked'); if (dirty && !confirm('Отказаться от несохранённых изменений и загрузить актуальный план?')) return; if (loadPlan()) { if ($('task-dialog').open) $('task-dialog').close(); if ($('report-dialog').open) $('report-dialog').close(); for (const type of ['clients','assignees']) $(type + '-form').reset(); render(); } });
+  $('reload-plan').addEventListener('click', () => { const dirty = $('task-dialog').open || $('report-dialog').open || $('personal-dialog').open || ['clients','assignees'].some(type => $(type + '-form').elements.name.value.trim()) || document.querySelector('#transfer-list input:checked'); if (dirty && !confirm('Отказаться от несохранённых изменений и загрузить актуальный план?')) return; if (loadPlan()) { if ($('task-dialog').open) $('task-dialog').close(); if ($('report-dialog').open) $('report-dialog').close(); if ($('personal-dialog').open) $('personal-dialog').close(); for (const type of ['clients','assignees']) $(type + '-form').reset(); render(); } });
   $('dialog-reload').addEventListener('click', () => $('reload-plan').click());
   let reportId = null;
   function openReport(report, copying = false) {
@@ -153,6 +153,42 @@
     const report = { id: old?.id || uid(), kind:'report', title, plannedDate, deadline, clientId: form.elements.clientId.value || null, assigneeId: form.elements.assigneeId.value || null, note: form.elements.note.value, preparedDate: form.elements.prepared.checked ? old?.preparedDate || dateKey(localDate()) : null, submittedDate: form.elements.submitted.checked ? old?.submittedDate || dateKey(localDate()) : null };
     if (await savePlan({ ...plan, tasks: old ? plan.tasks.map(t => t.id === old.id ? report : t) : [...plan.tasks,report] })) { $('report-dialog').close(); render(); }
   });
+  const blankDay = () => ({ typeOverride: null, personalBlocks: null });
+  const dayFor = date => plan.days[date] || blankDay();
+  const isWeekend = date => { const override = dayFor(dateKey(date)).typeOverride; return override === 'weekend' || (override === null && (date.getDay() === 0 || date.getDay() === 6)); };
+  function templateFor(date) {
+    const weekend = isWeekend(date);
+    return [['study','Учёба',weekend ? 150 : 90],['training-1','Тренировка 1',30],['training-2','Тренировка 2',30],['walk','Прогулка',weekend ? 180 : 30],...(weekend ? [] : [['home','Дом и звонки',60]])].map(([id,title,durationMinutes]) => ({ id: `template-${id}`, title, durationMinutes, startTime: null }));
+  }
+  const blocksFor = date => dayFor(dateKey(date)).personalBlocks ?? templateFor(date);
+  async function updateDay(date, day) { return savePlan({ ...plan, days: { ...plan.days, [date]: day } }); }
+  let personalId = null;
+  function openPersonal(block) {
+    personalId = block?.id || null; const form = $('personal-form'); form.reset();
+    form.elements.title.value = block?.title || ''; form.elements.durationMinutes.value = block?.durationMinutes ?? ''; form.elements.startTime.value = block?.startTime || '';
+    $('personal-error').textContent = ''; $('delete-personal').hidden = !block; $('delete-personal').disabled = !editable; form.querySelector('[type=submit]').disabled = !editable; $('personal-dialog').showModal();
+  }
+  function renderPersonal() {
+    const date = dateKey(selected), day = dayFor(date), list = $('personal-list'); list.replaceChildren();
+    const blocks = blocksFor(selected);
+    if (!blocks.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Личных занятий на этот день нет.'; list.append(p); }
+    blocks.forEach(block => { const button = document.createElement('button'); button.type = 'button'; button.className = 'task-row personal-row'; button.dataset.personalId = block.id; const title = document.createElement('strong'); title.textContent = block.title; const details = document.createElement('span'); details.textContent = [block.startTime, `${block.durationMinutes} мин`].filter(Boolean).join(' · '); button.append(title,details); button.addEventListener('click', () => openPersonal(block)); list.append(button); });
+    $('day-override').value = day.typeOverride || ''; $('day-override').disabled = !editable; $('add-personal').disabled = !editable; $('restore-template').hidden = day.personalBlocks === null; $('restore-template').disabled = !editable;
+  }
+  $('day-override').addEventListener('change', async event => { const date = dateKey(selected), day = dayFor(date), value = event.target.value || null; if (![null,'workday','weekend'].includes(value)) { render(); return; } if (await updateDay(date,{ ...day, typeOverride: value })) render(); else event.target.value = day.typeOverride || ''; });
+  $('add-personal').addEventListener('click', () => openPersonal(null));
+  $('cancel-personal').addEventListener('click', () => $('personal-dialog').close());
+  $('personal-reload').addEventListener('click', () => $('reload-plan').click());
+  $('restore-template').addEventListener('click', async () => { const date = dateKey(selected), day = dayFor(date); if (day.personalBlocks !== null && confirm('Восстановить шаблон дня? Все личные правки этого дня будут заменены.')) { if (await updateDay(date,{ ...day, personalBlocks: null })) render(); } });
+  $('delete-personal').addEventListener('click', async () => { if (!personalId || !confirm('Удалить это личное занятие?')) return; const date = dateKey(selected), day = dayFor(date); if (await updateDay(date,{ ...day, personalBlocks: blocksFor(selected).filter(block => block.id !== personalId) })) { $('personal-dialog').close(); render(); } });
+  $('personal-form').addEventListener('submit', async event => {
+    event.preventDefault(); const form = event.currentTarget, title = form.elements.title.value.trim(), rawDuration = form.elements.durationMinutes.value, durationMinutes = Number(rawDuration), startTime = form.elements.startTime.value || null;
+    if (!title || !rawDuration || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440) { $('personal-error').textContent = 'Введите название и целую длительность от 1 до 1440 минут.'; return; }
+    if (startTime !== null && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime) || Number(startTime.slice(0,2))*60 + Number(startTime.slice(3)) + durationMinutes > 1440)) { $('personal-error').textContent = 'Укажите время начала так, чтобы занятие закончилось не позднее полуночи.'; return; }
+    const date = dateKey(selected), day = dayFor(date), blocks = blocksFor(selected), block = { id: personalId || uid(), title, durationMinutes, startTime };
+    const updated = personalId ? blocks.map(item => item.id === personalId ? block : item) : [...blocks,block];
+    if (await updateDay(date,{ ...day, personalBlocks: updated })) { $('personal-dialog').close(); render(); }
+  });
   loadPlan();
 
   function render() {
@@ -160,7 +196,7 @@
     monthTitle.textContent = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(selected);
     dayTitle.textContent = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' }).format(selected);
     dayTitle.dataset.selectedDay = dateKey(selected);
-    dayType.textContent = selected.getDay() === 0 || selected.getDay() === 6 ? 'Выходной день' : 'Рабочий день';
+    dayType.textContent = isWeekend(selected) ? 'Выходной день' : 'Рабочий день';
     grid.replaceChildren();
     const offset = (new Date(year, month, 1).getDay() + 6) % 7;
     for (let i = 0; i < offset; i++) grid.append(document.createElement('span'));
@@ -171,7 +207,7 @@
       button.type = 'button'; button.className = 'date-button'; button.dataset.date = key;
       button.setAttribute('aria-label', new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' }).format(date));
       button.setAttribute('aria-pressed', String(key === dateKey(selected)));
-      if (date.getDay() === 0 || date.getDay() === 6) button.classList.add('weekend');
+      if (isWeekend(date)) button.classList.add('weekend');
       if (key === dateKey(selected)) button.classList.add('selected');
       if (key === todayKey) { button.classList.add('is-today'); button.setAttribute('aria-current', 'date'); }
       const number = document.createElement('span'); number.className = 'date-number'; number.textContent = day; button.append(number);
@@ -192,6 +228,7 @@
       grid.append(button);
     }
     renderTasks();
+    renderPersonal();
   }
   function changeMonth(delta) { selected = new Date(selected.getFullYear(), selected.getMonth() + delta, 1); render(); }
   function changeDay(delta) { selected = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() + delta); render(); }
