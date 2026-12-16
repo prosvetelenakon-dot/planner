@@ -12,6 +12,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'planner-restart-'));
 const children = new Set();
 after(() => { for (const child of children) child.kill(); });
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const timeout = (ms, message) => new Promise((_,reject) => { const timer=setTimeout(()=>reject(new Error(message)),ms); timer.unref(); });
 
 async function launch(profile, file) {
   fs.mkdirSync(profile, { recursive: true });
@@ -41,7 +42,7 @@ async function closeBrowser(session) {
   await new Promise((resolve,reject)=>{control.onopen=resolve;control.onerror=reject;});
   const exit = session.child.exitCode !== null ? Promise.resolve() : new Promise(resolve => session.child.once('exit',resolve));
   control.send(JSON.stringify({id:1,method:'Browser.close'}));
-  await Promise.race([exit,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Браузер не закрылся')),15000))]);
+  await Promise.race([exit,timeout(15000,'Браузер не закрылся')]);
   control.close();
   session.socket.close(); children.delete(session.child);
 }
@@ -64,7 +65,7 @@ test('копия переживает закрытие браузера и пе�
   const configured=new Promise((resolve,reject)=>{downloads.onmessage=event=>{const msg=JSON.parse(event.data); if(msg.id===1) msg.error?reject(new Error(msg.error.message)):resolve(); if(msg.method==='Browser.downloadProgress' && msg.params.state==='completed') finishDownload();};});
   downloads.send(JSON.stringify({id:1,method:'Browser.setDownloadBehavior',params:{behavior:'allow',downloadPath:backupDir,eventsEnabled:true}})); await configured;
   await session.evalPage("document.querySelector('#backup-export').click()");
-  await Promise.race([completed,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Копия не завершила скачивание')),15000))]); downloads.close();
+  await Promise.race([completed,timeout(15000,'Копия не завершила скачивание')]); downloads.close();
   const backup=path.join(backupDir,`планировщик-${date}.json`);
   for(let i=0;i<100 && !fs.existsSync(backup);i++) await pause(50);
   assert.deepEqual(JSON.parse(fs.readFileSync(backup,'utf8')),fixture);

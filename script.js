@@ -20,7 +20,7 @@
     const directory = list => list.every(x => x && nonempty(x.id) && nonempty(x.name)) && new Set(list.map(x => x.id)).size === list.length && new Set(list.map(x => x.name.trim().toLocaleLowerCase('ru'))).size === list.length;
     if (!directory(data.clients) || !directory(data.assignees) || new Set(data.tasks.map(x => x && x.id)).size !== data.tasks.length) return false;
     if (!data.tasks.every(t => t && nonempty(t.id) && nonempty(t.title) && validDate(t.plannedDate) && typeof t.note === 'string' && (t.clientId === null || data.clients.some(c => c.id === t.clientId)) && (t.assigneeId === null || data.assignees.some(c => c.id === t.assigneeId)) && (t.kind === 'task' ? Object.hasOwn(statusNames, t.status) && (t.status === 'done' ? validDate(t.completedDate) : t.completedDate === null) : t.kind === 'report' && validDate(t.deadline) && (t.preparedDate === null || validDate(t.preparedDate)) && (t.submittedDate === null || validDate(t.submittedDate))))) return false;
-    return Object.entries(data.days).every(([date, day]) => validDate(date) && day && [null, 'workday', 'weekend'].includes(day.typeOverride) && (day.personalBlocks === null || Array.isArray(day.personalBlocks) && new Set(day.personalBlocks.map(x => x && x.id)).size === day.personalBlocks.length && day.personalBlocks.every(b => b && nonempty(b.id) && nonempty(b.title) && Number.isInteger(b.durationMinutes) && b.durationMinutes >= 1 && b.durationMinutes <= 1440 && (b.startTime === null || typeof b.startTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime) && Number(b.startTime.slice(0,2))*60 + Number(b.startTime.slice(3)) + b.durationMinutes <= 1440))));
+    return Object.entries(data.days).every(([date, day]) => validDate(date) && day && [null, 'workday', 'weekend'].includes(day.typeOverride) && (day.personalBlocks === null || Array.isArray(day.personalBlocks) && new Set(day.personalBlocks.map(x => x && x.id)).size === day.personalBlocks.length && day.personalBlocks.every(b => b && nonempty(b.id) && nonempty(b.title) && (b.category === undefined || ['personal','family'].includes(b.category)) && (b.completedDate === undefined || b.completedDate === null || validDate(b.completedDate)) && Number.isInteger(b.durationMinutes) && b.durationMinutes >= 1 && b.durationMinutes <= 1440 && (b.startTime === null || typeof b.startTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime) && Number(b.startTime.slice(0,2))*60 + Number(b.startTime.slice(3)) + b.durationMinutes <= 1440))));
   }
   function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; $('dialog-reload').hidden = !reload; $('report-reload').hidden = !reload; $('personal-reload').hidden = !reload; $('backup-reload').hidden = !reload; if ($('task-dialog').open) $('task-error').textContent = message; if ($('report-dialog').open) $('report-error').textContent = message; if ($('personal-dialog').open) $('personal-error').textContent = message; if ($('backup-dialog').open) $('backup-error').textContent = message; }
   const locksAvailable = () => !!navigator.locks && typeof navigator.locks.request === 'function';
@@ -77,14 +77,27 @@
   const details = t => [statusNames[t.status], nameOf(plan.clients,t.clientId), nameOf(plan.assignees,t.assigneeId)].filter(Boolean).join(' · ');
   const reportStatus = r => r.submittedDate ? 'Сдан' : r.preparedDate ? 'Подготовлен' : 'К подготовке';
   const reportWarnings = r => r.submittedDate ? [] : [...(r.deadline < todayKey ? ['Срок сдачи просрочен'] : []), ...(!r.preparedDate && r.plannedDate < todayKey ? ['Пропущена подготовка'] : [])];
-  function reportButton(r, context = '') { const b = document.createElement('button'); b.type = 'button'; b.className = 'task-row'; b.dataset.reportId = r.id; const title = document.createElement('strong'); title.textContent = r.title; const info = document.createElement('small'); info.textContent = [context, `Срок: ${r.deadline}`, reportStatus(r), nameOf(plan.clients,r.clientId), nameOf(plan.assignees,r.assigneeId)].filter(Boolean).join(' · '); b.append(title,info); const warnings = reportWarnings(r); if (warnings.length) { const warning = document.createElement('small'); warning.className = 'report-warning'; warning.textContent = warnings.join(' · '); b.append(warning); } if (context === 'Подготовка') enableDrag(b,r); b.addEventListener('click', () => openReport(r)); return b; }
+  function reportButton(r, context = '') { const b = document.createElement('button'); b.type = 'button'; b.className = 'task-row work-item'; b.dataset.reportId = r.id; const title = document.createElement('strong'); title.textContent = r.title; const info = document.createElement('small'); info.textContent = [context, `Срок: ${r.deadline}`, reportStatus(r), nameOf(plan.clients,r.clientId), nameOf(plan.assignees,r.assigneeId)].filter(Boolean).join(' · '); b.append(title,info); const warnings = reportWarnings(r); if (warnings.length) { const warning = document.createElement('small'); warning.className = 'report-warning'; warning.textContent = warnings.join(' · '); b.append(warning); } if (context === 'Подготовка') enableDrag(b,r); b.addEventListener('click', () => openReport(r)); return b; }
   function fillReports(element, reports, empty, context = '') { element.replaceChildren(); if (!reports.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = empty; element.append(p); } reports.forEach(r => element.append(reportButton(r,context))); }
-  function makeTaskButton(t) { const button = document.createElement('button'); button.className = 'task-row'; button.type = 'button'; button.dataset.taskId = t.id; const title = document.createElement('strong'); title.textContent = t.title; const info = document.createElement('small'); info.textContent = details(t); button.append(title, info); enableDrag(button,t); button.addEventListener('click', () => openTask(t)); return button; }
+  function makeReportDayEntry(report) {
+    const row = document.createElement('div'); row.className = 'task-entry';
+    const check = document.createElement('input'); check.type = 'checkbox'; check.checked = !!report.submittedDate; check.disabled = !editable; check.dataset.reportCheck = report.id; check.setAttribute('aria-label', `Отчёт сдан: ${report.title}`);
+    const button = reportButton(report, 'Подготовка'); if (check.checked) button.classList.add('is-completed');
+    check.addEventListener('change', async () => { const previous = !!report.submittedDate, done = check.checked; check.disabled = true; const changed = { ...report, submittedDate: done ? dateKey(localDate()) : null }; if (await savePlan({ ...plan, tasks: plan.tasks.map(item => item.id === report.id ? changed : item) })) render(); else { check.checked = previous; check.disabled = !editable; } });
+    row.append(check,button); return row;
+  }
+  function makeTaskButton(t) {
+    const row = document.createElement('div'); row.className = 'task-entry';
+    const check = document.createElement('input'); check.type = 'checkbox'; check.checked = t.status === 'done'; check.disabled = !editable; check.setAttribute('aria-label', `Выполнено: ${t.title}`); check.dataset.taskCheck = t.id;
+    const button = document.createElement('button'); button.className = `task-row work-item${check.checked ? ' is-completed' : ''}`; button.type = 'button'; button.dataset.taskId = t.id; const title = document.createElement('strong'); title.textContent = t.title; const info = document.createElement('small'); info.textContent = details(t); button.append(title, info); enableDrag(button,t); button.addEventListener('click', () => openTask(t));
+    check.addEventListener('change', async () => { const previous = t.status === 'done'; const done = check.checked; check.disabled = true; const changed = { ...t, status: done ? 'done' : 'planned', completedDate: done ? dateKey(localDate()) : null }; if (await savePlan({ ...plan, tasks: plan.tasks.map(item => item.id === t.id ? changed : item) })) render(); else { check.checked = previous; check.disabled = !editable; } });
+    row.append(check,button); return row;
+  }
   function renderTasks() {
     const dayTasks = $('day-tasks'); dayTasks.replaceChildren();
     const tasks = plan.tasks.filter(t => t.plannedDate === dateKey(selected)).sort((a,b) => ((a.kind === 'report' ? !!(a.preparedDate || a.submittedDate) : a.status === 'done') - (b.kind === 'report' ? !!(b.preparedDate || b.submittedDate) : b.status === 'done')) || a.title.localeCompare(b.title,'ru'));
     if (!tasks.length) { const p = document.createElement('p'); p.textContent = 'На этот день пока ничего не запланировано.'; dayTasks.append(p); }
-    tasks.forEach(t => dayTasks.append(t.kind === 'report' ? reportButton(t, 'Подготовка') : makeTaskButton(t)));
+    tasks.forEach(t => dayTasks.append(t.kind === 'report' ? makeReportDayEntry(t) : makeTaskButton(t)));
     const reports = plan.tasks.filter(t => t.kind === 'report');
     const byDeadline = (a,b) => a.deadline.localeCompare(b.deadline) || a.title.localeCompare(b.title,'ru');
     fillReports($('day-deadlines'), reports.filter(r => r.deadline === dateKey(selected)).sort(byDeadline), 'На этот день сроков сдачи отчётов нет.', 'Срок сдачи');
@@ -171,14 +184,20 @@
   let personalId = null;
   function openPersonal(block) {
     personalId = block?.id || null; const form = $('personal-form'); form.reset();
-    form.elements.title.value = block?.title || ''; form.elements.durationMinutes.value = block?.durationMinutes ?? ''; form.elements.startTime.value = block?.startTime || '';
+    form.elements.title.value = block?.title || ''; form.elements.category.value = block?.category || 'personal'; form.elements.durationMinutes.value = block?.durationMinutes ?? ''; form.elements.startTime.value = block?.startTime || '';
     $('personal-error').textContent = ''; $('delete-personal').hidden = !block; $('delete-personal').disabled = !editable; form.querySelector('[type=submit]').disabled = !editable; $('personal-dialog').showModal();
   }
   function renderPersonal() {
     const date = dateKey(selected), day = dayFor(date), list = $('personal-list'); list.replaceChildren();
     const blocks = blocksFor(selected);
     if (!blocks.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Личных занятий на этот день нет.'; list.append(p); }
-    blocks.forEach(block => { const button = document.createElement('button'); button.type = 'button'; button.className = 'task-row personal-row'; button.dataset.personalId = block.id; const title = document.createElement('strong'); title.textContent = block.title; const details = document.createElement('span'); details.textContent = [block.startTime, `${block.durationMinutes} мин`].filter(Boolean).join(' · '); button.append(title,details); button.addEventListener('click', () => openPersonal(block)); list.append(button); });
+    blocks.forEach(block => {
+      const row = document.createElement('div'); row.className = 'task-entry';
+      const check = document.createElement('input'); check.type = 'checkbox'; check.checked = !!block.completedDate; check.disabled = !editable; check.dataset.personalCheck = block.id; check.setAttribute('aria-label', `Выполнено: ${block.title}`);
+      const button = document.createElement('button'); button.type = 'button'; button.className = `task-row personal-row ${block.category === 'family' ? 'family-item' : 'personal-item'}${check.checked ? ' is-completed' : ''}`; button.dataset.personalId = block.id; const title = document.createElement('strong'); title.textContent = block.title; const details = document.createElement('span'); details.textContent = [block.category === 'family' ? 'Семейное' : 'Личное', block.startTime, `${block.durationMinutes} мин`].filter(Boolean).join(' · '); button.append(title,details); button.addEventListener('click', () => openPersonal(block));
+      check.addEventListener('change', async () => { const previous = !!block.completedDate, done = check.checked; check.disabled = true; const changed = blocks.map(item => item.id === block.id ? { ...item, completedDate: done ? dateKey(localDate()) : null } : item); if (await updateDay(date,{ ...day, personalBlocks: changed })) render(); else { check.checked = previous; check.disabled = !editable; } });
+      row.append(check,button); list.append(row);
+    });
     $('day-override').value = day.typeOverride || ''; $('day-override').disabled = !editable; $('add-personal').disabled = !editable; $('restore-template').hidden = day.personalBlocks === null; $('restore-template').disabled = !editable;
   }
   $('day-override').addEventListener('change', async event => { const date = dateKey(selected), day = dayFor(date), value = event.target.value || null; if (![null,'workday','weekend'].includes(value)) { render(); return; } if (await updateDay(date,{ ...day, typeOverride: value })) render(); else event.target.value = day.typeOverride || ''; });
@@ -191,7 +210,9 @@
     event.preventDefault(); const form = event.currentTarget, title = form.elements.title.value.trim(), rawDuration = form.elements.durationMinutes.value, durationMinutes = Number(rawDuration), startTime = form.elements.startTime.value || null;
     if (!title || !rawDuration || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440) { $('personal-error').textContent = 'Введите название и целую длительность от 1 до 1440 минут.'; return; }
     if (startTime !== null && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime) || Number(startTime.slice(0,2))*60 + Number(startTime.slice(3)) + durationMinutes > 1440)) { $('personal-error').textContent = 'Укажите время начала так, чтобы занятие закончилось не позднее полуночи.'; return; }
-    const date = dateKey(selected), day = dayFor(date), blocks = blocksFor(selected), block = { id: personalId || uid(), title, durationMinutes, startTime };
+    const date = dateKey(selected), day = dayFor(date), blocks = blocksFor(selected), old = blocks.find(item => item.id === personalId), category = form.elements.category.value;
+    if (!['personal','family'].includes(category)) { $('personal-error').textContent = 'Выберите вид занятия.'; return; }
+    const block = { id: personalId || uid(), title, durationMinutes, startTime, category, completedDate: old?.completedDate || null };
     const updated = personalId ? blocks.map(item => item.id === personalId ? block : item) : [...blocks,block];
     if (await updateDay(date,{ ...day, personalBlocks: updated })) { $('personal-dialog').close(); render(); }
   });
@@ -246,10 +267,9 @@
         if (t.kind === 'report' && t.deadline === key) entries.push({ t, deadline: true, done: !!t.submittedDate });
         if (t.plannedDate === key && (t.kind === 'task' || t.deadline !== key)) entries.push({ t, deadline: false, done: t.kind === 'task' ? t.status === 'done' : !!(t.preparedDate || t.submittedDate) });
       }
-      entries.sort((a,b) => Number(b.deadline)-Number(a.deadline) || Number(a.done)-Number(b.done) || a.t.title.localeCompare(b.t.title,'ru'));
-      entries.slice(0,3).forEach(({t,deadline}) => { const line = document.createElement('span'); line.className = 'calendar-task'; const warnings = t.kind === 'report' ? reportWarnings(t) : []; if (warnings.length) line.classList.add('report-warning'); line.textContent = [t.title, deadline ? 'Срок сдачи' : '', t.kind === 'task' ? statusNames[t.status] : reportStatus(t), ...warnings].filter(Boolean).join(' · '); if (!deadline) enableDrag(line,t); line.addEventListener('click', event => { event.stopPropagation(); t.kind === 'report' ? openReport(t) : openTask(t); }); button.append(line); });
-      if (entries.length > 3) { const more = document.createElement('span'); more.className = 'calendar-task'; more.textContent = `Ещё ${entries.length - 3}`; button.append(more); }
-      if (entries.length) button.setAttribute('aria-label', `${button.getAttribute('aria-label')}. ${[...button.querySelectorAll('.calendar-task')].map(line => line.textContent).join('. ')}`);
+      const count = new Set(entries.map(entry => entry.t.id)).size + blocksFor(date).length;
+      if (count) { const summary = document.createElement('span'); summary.className = 'calendar-count'; summary.dataset.count = count; const last = count % 10, lastTwo = count % 100; const word = lastTwo >= 11 && lastTwo <= 14 ? 'дел' : last === 1 ? 'дело' : last >= 2 && last <= 4 ? 'дела' : 'дел'; summary.textContent = `${count} ${word}`; button.append(summary); button.setAttribute('aria-label', `${button.getAttribute('aria-label')}. Всего дел: ${count}`); }
+      if (entries.some(({t}) => t.kind === 'report' && reportWarnings(t).length)) { const alert = document.createElement('span'); alert.className = 'calendar-warning'; alert.textContent = '!'; alert.title = 'Есть отчёты, требующие внимания'; button.append(alert); button.setAttribute('aria-label', `${button.getAttribute('aria-label')}. Есть отчёты, требующие внимания`); }
       button.addEventListener('click', () => { selected = date; render(); grid.querySelector(`[data-date="${key}"]`).focus(); });
       button.addEventListener('dragover', event => { if (draggingId && editable) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; button.classList.add('drop-target'); } });
       button.addEventListener('dragleave', event => { if (!button.contains(event.relatedTarget)) button.classList.remove('drop-target'); });

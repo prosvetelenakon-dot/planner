@@ -7,3 +7,8 @@
 .calendar-task{white-space:normal;overflow:visible;overflow-wrap:anywhere;text-overflow:clip}
 .day-type-choice{margin-top:8px;max-width:210px;color:#58745c}.personal-row{display:flex;justify-content:space-between;gap:12px;align-items:center}.personal-row strong{overflow-wrap:anywhere}
 .backup-controls{margin:-10px 0 24px}.backup-controls button{margin:0 8px 8px 0}.backup-controls p{margin:0;line-height:1.5}
+@media(min-width:851px){.layout{grid-template-columns:minmax(340px, .8fr) minmax(420px, 1.2fr)}.calendar-grid>span,.date-button{min-height:66px}}
+.task-entry{display:flex;align-items:center;gap:10px}.task-entry>input{margin:0 0 0 4px;accent-color:#487b62}.task-entry>.task-row{flex:1;min-width:0}.task-row.work-item{background:#e6f2fa}.task-row.personal-item{background:#fbeaf1}.task-row.family-item{background:#e6f3e8}.task-row.is-completed strong{text-decoration:line-through}.personal-kind{font-size:.75rem;color:#58685e}.calendar-count{font-size:.72rem;overflow-wrap:anywhere;color:#4c6252}.calendar-warning{color:#a33228}.date-button{cursor:pointer}
+#add-task,#add-report{background:#4f819e;border-color:#4f819e}#add-personal{background:#a15d7b;border-color:#a15d7b}
+.calendar-count,.calendar-warning{pointer-events:none}
+[hidden]{display:none!important}
