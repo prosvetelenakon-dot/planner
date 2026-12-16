@@ -86,8 +86,9 @@ test('планировщик работает в локальном файле �
   assert.equal(await evaluate("document.querySelector('[name=plannedDate]').value"),'2026-12-18');
   await act("document.querySelector('#cancel-task').click(); document.querySelector('#mobile-today').click(); window.testNow=new Date(2026,11,14,12).valueOf(); window.dispatchEvent(new Event('focus'))");
   await act("document.querySelector('#add-task').click()");
-  await act(fill('[name=title]', 'Сверка') + fill('[name=plannedDate]', '2026-12-15') + "document.querySelector('[name=clientId]').selectedIndex=1; document.querySelector('[name=assigneeId]').selectedIndex=1; document.querySelector('[name=note]').value='Заметка'; document.querySelector('#task-form').requestSubmit()");
-  let data = await stored(); assert.equal(data.tasks.length, 1); assert.equal(data.tasks[0].title, 'Сверка'); assert.equal(data.tasks[0].clientId, data.clients[0].id); assert.equal(data.tasks[0].assigneeId, data.assignees[0].id);
+  assert.equal(await evaluate("document.querySelector('#task-form [name=status]').disabled"),true);
+  await act(fill('[name=title]', 'Сверка') + fill('[name=plannedDate]', '2026-12-15') + "document.querySelector('#task-form [name=status]').value='done'; document.querySelector('[name=clientId]').selectedIndex=1; document.querySelector('[name=assigneeId]').selectedIndex=1; document.querySelector('[name=note]').value='Заметка'; document.querySelector('#task-form').requestSubmit()");
+  let data = await stored(); assert.equal(data.tasks.length, 1); assert.equal(data.tasks[0].title, 'Сверка'); assert.equal(data.tasks[0].status,'planned'); assert.equal(data.tasks[0].completedDate,null); assert.equal(data.tasks[0].clientId, data.clients[0].id); assert.equal(data.tasks[0].assigneeId, data.assignees[0].id);
   await act("document.querySelector('#add-task').click()");
   await act(fill('[name=title]', 'Без назначений') + fill('[name=plannedDate]', '2026-12-14') + "document.querySelector('#task-form').requestSubmit()");
   data = await stored(); assert.equal(data.tasks[1].clientId,null); assert.equal(data.tasks[1].assigneeId,null);
@@ -181,6 +182,15 @@ test('планировщик работает в локальном файле �
   await act("document.querySelector('#add-task').click(); document.querySelector('[name=title]').value='Сбой записи'; window.savedSetItem=Storage.prototype.setItem; Storage.prototype.setItem=function(){throw new Error('quota')}; document.querySelector('#task-form').requestSubmit()");
   assert.equal((await stored()).tasks.length,2); assert.equal(await evaluate("document.querySelector('#task-dialog').open"),true); assert.equal(await evaluate("document.querySelector('[name=title]').value"),'Сбой записи');
   await evaluate("Storage.prototype.setItem=window.savedSetItem; document.querySelector('#cancel-task').click()");
+  // Потеря доступа к чтению после загрузки переводит план в режим просмотра и сохраняет ввод.
+  await act("window.testNow=new Date(2027,0,1,12).valueOf(); window.dispatchEvent(new Event('focus')); document.querySelector('#transfer-list input').checked=true");
+  await act("document.querySelector('#add-task').click(); document.querySelector('#task-form [name=title]').value='Несохранённый ввод'; window.savedGetItem=Storage.prototype.getItem; Storage.prototype.getItem=function(){throw new Error('denied')}; document.querySelector('#task-form').requestSubmit()");
+  assert.equal(await evaluate("document.querySelector('#task-dialog').open"),true); assert.equal(await evaluate("document.querySelector('#task-form [name=title]').value"),'Несохранённый ввод');
+  assert.equal(await evaluate("document.querySelector('#task-form [type=submit]').disabled"),true); assert.equal(await evaluate("document.querySelector('#add-task').disabled"),true);
+  assert.equal(await evaluate("document.querySelector('#backup-import').disabled"),true); assert.equal(await evaluate("document.querySelector('#backup-export').disabled"),true);
+  assert.equal(await evaluate("document.querySelector('#transfer-list input').checked"),true); assert.equal(await evaluate("document.querySelector('#transfer-list input').disabled"),true);
+  await evaluate("Storage.prototype.getItem=window.savedGetItem"); assert.equal((await stored()).tasks.length,2);
+  await send('Page.reload'); for(let i=0;i<100 && !(await evaluate("document.querySelector('#add-task') && !document.querySelector('#add-task').disabled"));i++) await pause(50);
   // Недоступные блокировка и хранилище оставляют календарь открытым, запись отключена.
   const noLocks = await send('Page.addScriptToEvaluateOnNewDocument', { source: "window.testMode='noLocks'; Object.defineProperty(navigator,'locks',{value:undefined,configurable:true})" });
   await send('Page.reload'); for(let i=0;i<100 && !(await evaluate("window.testMode==='noLocks' && Boolean(document.querySelector('[data-date]'))"));i++) await pause(50);
@@ -207,12 +217,18 @@ test('планировщик работает в локальном файле �
   assert.equal(await evaluate("document.querySelectorAll('#upcoming-reports [data-report-id]').length"),3);
   assert.equal(await evaluate("document.querySelectorAll('#attention-reports [data-report-id]').length"),2);
   assert.ok(await evaluate("document.querySelector('#attention-reports').textContent.includes('Пропущена подготовка') && document.querySelector('#attention-reports').textContent.includes('Срок сдачи просрочен')"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-date=\"2026-12-17\"] .calendar-warning')].map(x=>x.textContent)"),['Срок сдачи просрочен','Пропущена подготовка']);
   const overdueId=(await stored()).tasks.find(t=>t.title==='Вчера').id;
   await act(`document.querySelector('#attention-reports [data-report-id="${overdueId}"]').click(); document.querySelector('#report-form [name=submitted]').checked=true; document.querySelector('#report-form').requestSubmit()`);
   data=await stored(); assert.equal(data.tasks.find(t=>t.id===overdueId).submittedDate,'2026-12-18'); assert.equal(data.tasks.find(t=>t.id===overdueId).preparedDate,null);
   assert.equal(await evaluate(`Boolean(document.querySelector('#attention-reports [data-report-id="${overdueId}"]'))`),false);
   await act(`document.querySelector('[data-date="2026-12-17"]').click(); document.querySelector('#day-deadlines [data-report-id="${overdueId}"]').click(); document.querySelector('#report-form [name=submitted]').checked=false; document.querySelector('#report-form [name=prepared]').checked=true; document.querySelector('#report-form').requestSubmit()`);
   assert.equal(await evaluate(`document.querySelector('#attention-reports [data-report-id="${overdueId}"]').textContent.includes('Срок сдачи просрочен')`),true);
+  await act(`document.querySelector('#day-deadlines [data-report-check="${overdueId}"]').click()`);
+  data=await stored(); assert.equal(data.tasks.find(t=>t.id===overdueId).submittedDate,'2026-12-18'); assert.equal(data.tasks.find(t=>t.id===overdueId).preparedDate,'2026-12-18');
+  assert.equal(await evaluate(`document.querySelector('#day-tasks [data-report-check="${overdueId}"]').checked`),true);
+  await act(`document.querySelector('#day-deadlines [data-report-check="${overdueId}"]').click()`);
+  data=await stored(); assert.equal(data.tasks.find(t=>t.id===overdueId).submittedDate,null); assert.equal(data.tasks.find(t=>t.id===overdueId).preparedDate,'2026-12-18');
   const mainId=(await stored()).tasks.find(t=>t.title==='Основной').id;
   await act("document.querySelector('[data-date=\"2026-12-16\"]').click()");
   await drag(`#day-tasks [data-report-id="${mainId}"]`,'[data-date="2026-12-19"]');

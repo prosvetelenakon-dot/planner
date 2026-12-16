@@ -11,4 +11,5 @@
 .task-entry{display:flex;align-items:center;gap:10px}.task-entry>input{margin:0 0 0 4px;accent-color:#487b62}.task-entry>.task-row{flex:1;min-width:0}.task-row.work-item{background:#e6f2fa}.task-row.personal-item{background:#fbeaf1}.task-row.family-item{background:#e6f3e8}.task-row.is-completed strong{text-decoration:line-through}.personal-kind{font-size:.75rem;color:#58685e}.calendar-count{font-size:.72rem;overflow-wrap:anywhere;color:#4c6252}.calendar-warning{color:#a33228}.date-button{cursor:pointer}
 #add-task,#add-report{background:#4f819e;border-color:#4f819e}#add-personal{background:#a15d7b;border-color:#a15d7b}
 .calendar-count,.calendar-warning{pointer-events:none}
+.calendar-warning{font-size:.65rem;line-height:1.25;overflow-wrap:anywhere}
 [hidden]{display:none!important}

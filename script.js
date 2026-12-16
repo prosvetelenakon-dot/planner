@@ -25,6 +25,19 @@
   function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; $('dialog-reload').hidden = !reload; $('report-reload').hidden = !reload; $('personal-reload').hidden = !reload; $('backup-reload').hidden = !reload; if ($('task-dialog').open) $('task-error').textContent = message; if ($('report-dialog').open) $('report-error').textContent = message; if ($('personal-dialog').open) $('personal-error').textContent = message; if ($('backup-dialog').open) $('backup-error').textContent = message; }
   const locksAvailable = () => !!navigator.locks && typeof navigator.locks.request === 'function';
   function updateBackupControls() { $('backup-export').disabled = !storageAvailable; $('backup-dialog-export').disabled = !storageAvailable; $('backup-import').disabled = !canRestore; $('backup-confirm').disabled = !canRestore; }
+  function disableOpenEditors() {
+    for (const id of ['task','report','personal']) { const dialog = $(`${id}-dialog`); if (dialog.open) { dialog.querySelector('[type=submit]').disabled = true; $(`delete-${id}`).disabled = true; } }
+    $('copy-report').disabled = true;
+  }
+  function disableMutationControls() {
+    document.querySelectorAll('#add-task,#add-report,#add-personal,#day-override,#restore-template,#transfer-form input,#transfer-form button,#clients-form input,#clients-form button,#assignees-form input,#assignees-form button,#day-tasks input[type=checkbox],#day-deadlines input[type=checkbox],#personal-list input[type=checkbox]').forEach(control => { control.disabled = true; });
+    document.querySelectorAll('.draggable-task').forEach(control => { control.draggable = false; });
+    disableOpenEditors();
+  }
+  function storageUnavailable() {
+    storageAvailable = false; canRestore = false; editable = false; updateBackupControls(); disableMutationControls();
+    showNotice('Хранилище недоступно. План открыт только для просмотра. Проверьте доступ и обновите страницу.');
+  }
   function loadPlan() {
     let raw;
     try {
@@ -48,10 +61,11 @@
     try {
       return await navigator.locks.request('monthly-planner-v1-write', { mode: 'exclusive' }, async () => {
         locked = true;
-        if (localStorage.getItem(key) !== original) { showNotice('План изменился в другой вкладке. Загрузите актуальные данные и повторите действие.', true); return false; }
+        let current; try { current = localStorage.getItem(key); } catch (error) { storageUnavailable(); return false; }
+        if (current !== original) { showNotice('План изменился в другой вкладке. Загрузите актуальные данные и повторите действие.', true); return false; }
         const raw = JSON.stringify(next); localStorage.setItem(key, raw); original = raw; plan = next; editable = true; showNotice(''); return true;
       });
-    } catch (error) { if (!locked) { editable = false; canRestore = false; updateBackupControls(); renderTasks(); renderPersonal(); } showNotice('Не удалось сохранить изменения: хранилище или блокировка недоступны. Прежний план сохранён.'); return false; }
+    } catch (error) { if (!locked) { editable = false; canRestore = false; updateBackupControls(); disableMutationControls(); } showNotice('Не удалось сохранить изменения: хранилище или блокировка недоступны. Прежний план сохранён.'); return false; }
     finally { busy = false; }
   }
   const uid = () => crypto.randomUUID();
@@ -78,11 +92,11 @@
   const reportStatus = r => r.submittedDate ? 'Сдан' : r.preparedDate ? 'Подготовлен' : 'К подготовке';
   const reportWarnings = r => r.submittedDate ? [] : [...(r.deadline < todayKey ? ['Срок сдачи просрочен'] : []), ...(!r.preparedDate && r.plannedDate < todayKey ? ['Пропущена подготовка'] : [])];
   function reportButton(r, context = '') { const b = document.createElement('button'); b.type = 'button'; b.className = 'task-row work-item'; b.dataset.reportId = r.id; const title = document.createElement('strong'); title.textContent = r.title; const info = document.createElement('small'); info.textContent = [context, `Срок: ${r.deadline}`, reportStatus(r), nameOf(plan.clients,r.clientId), nameOf(plan.assignees,r.assigneeId)].filter(Boolean).join(' · '); b.append(title,info); const warnings = reportWarnings(r); if (warnings.length) { const warning = document.createElement('small'); warning.className = 'report-warning'; warning.textContent = warnings.join(' · '); b.append(warning); } if (context === 'Подготовка') enableDrag(b,r); b.addEventListener('click', () => openReport(r)); return b; }
-  function fillReports(element, reports, empty, context = '') { element.replaceChildren(); if (!reports.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = empty; element.append(p); } reports.forEach(r => element.append(reportButton(r,context))); }
-  function makeReportDayEntry(report) {
+  function fillReports(element, reports, empty, context = '') { element.replaceChildren(); if (!reports.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = empty; element.append(p); } reports.forEach(r => element.append(context === 'Срок сдачи' ? makeReportDayEntry(r,context) : reportButton(r,context))); }
+  function makeReportDayEntry(report, context = 'Подготовка') {
     const row = document.createElement('div'); row.className = 'task-entry';
     const check = document.createElement('input'); check.type = 'checkbox'; check.checked = !!report.submittedDate; check.disabled = !editable; check.dataset.reportCheck = report.id; check.setAttribute('aria-label', `Отчёт сдан: ${report.title}`);
-    const button = reportButton(report, 'Подготовка'); if (check.checked) button.classList.add('is-completed');
+    const button = reportButton(report, context); if (check.checked) button.classList.add('is-completed');
     check.addEventListener('change', async () => { const previous = !!report.submittedDate, done = check.checked; check.disabled = true; const changed = { ...report, submittedDate: done ? dateKey(localDate()) : null }; if (await savePlan({ ...plan, tasks: plan.tasks.map(item => item.id === report.id ? changed : item) })) render(); else { check.checked = previous; check.disabled = !editable; } });
     row.append(check,button); return row;
   }
@@ -116,6 +130,7 @@
   function openTask(task) {
     editingId = task?.id || null; const form = $('task-form'); form.reset();
     form.elements.title.value = task?.title || ''; form.elements.plannedDate.value = task?.plannedDate || (dateKey(selected) < dateKey(localDate()) ? dateKey(localDate()) : dateKey(selected)); form.elements.note.value = task?.note || ''; form.elements.status.value = task?.status || 'planned';
+    form.elements.status.disabled = !task;
     for (const [field, type] of [['clientId','clients'],['assigneeId','assignees']]) { const select = form.elements[field]; select.replaceChildren(new Option('Не выбран', '')); [...plan[type]].sort((a,b) => a.name.localeCompare(b.name,'ru')).forEach(item => select.add(new Option(item.name,item.id))); select.value = task?.[field] || ''; }
     $('completed-date').textContent = task?.completedDate ? `Дата выполнения: ${task.completedDate}` : '';
     $('task-error').textContent = ''; $('delete-task').hidden = !task; $('delete-task').disabled = !editable; form.querySelector('[type=submit]').disabled = !editable; $('task-dialog').showModal();
@@ -123,9 +138,8 @@
   $('add-task').addEventListener('click', () => openTask(null));
   $('cancel-task').addEventListener('click', () => $('task-dialog').close());
   $('task-form').addEventListener('submit', async event => {
-    event.preventDefault(); const form = event.currentTarget, title = form.elements.title.value.trim(), plannedDate = form.elements.plannedDate.value, status = form.elements.status.value;
+    event.preventDefault(); const form = event.currentTarget, title = form.elements.title.value.trim(), plannedDate = form.elements.plannedDate.value, old = plan.tasks.find(t => t.id === editingId), status = old ? form.elements.status.value : 'planned';
     if (!title || !validDate(plannedDate) || !Object.hasOwn(statusNames,status)) { $('task-error').textContent = 'Укажите название и действительную дату.'; return; }
-    const old = plan.tasks.find(t => t.id === editingId);
     if (plannedDate < dateKey(localDate()) && (!old || plannedDate !== old.plannedDate)) { $('task-error').textContent = 'Выберите дату не раньше сегодняшней.'; return; }
     const task = { id: old?.id || uid(), kind: 'task', title, plannedDate, clientId: form.elements.clientId.value || null, assigneeId: form.elements.assigneeId.value || null, note: form.elements.note.value, status, completedDate: status === 'done' ? old?.completedDate || dateKey(localDate()) : null };
     const next = { ...plan, tasks: old ? plan.tasks.map(t => t.id === old.id ? task : t) : [...plan.tasks,task] };
@@ -144,7 +158,7 @@
     if (!ids.length || !validDate(date) || date < dateKey(localDate())) { $('transfer-error').textContent = 'Выберите задачи и дату не раньше сегодняшней.'; return; }
     if (await savePlan({ ...plan, tasks: plan.tasks.map(t => ids.includes(t.id) ? { ...t, plannedDate: date } : t) })) { $('transfer-error').textContent = ''; render(); }
   });
-  $('reload-plan').addEventListener('click', () => { const dirty = $('task-dialog').open || $('report-dialog').open || $('personal-dialog').open || $('backup-dialog').open || ['clients','assignees'].some(type => $(type + '-form').elements.name.value.trim()) || document.querySelector('#transfer-list input:checked'); if (dirty && !confirm('Отказаться от несохранённых изменений и загрузить актуальный план?')) return; if (loadPlan()) { if ($('task-dialog').open) $('task-dialog').close(); if ($('report-dialog').open) $('report-dialog').close(); if ($('personal-dialog').open) $('personal-dialog').close(); if ($('backup-dialog').open) $('backup-dialog').close(); pendingBackup = null; for (const type of ['clients','assignees']) $(type + '-form').reset(); render(); } });
+  $('reload-plan').addEventListener('click', () => { const dirty = $('task-dialog').open || $('report-dialog').open || $('personal-dialog').open || $('backup-dialog').open || ['clients','assignees'].some(type => $(type + '-form').elements.name.value.trim()) || document.querySelector('#transfer-list input:checked'); if (dirty && !confirm('Отказаться от несохранённых изменений и загрузить актуальный план?')) return; if (loadPlan()) { if ($('task-dialog').open) $('task-dialog').close(); if ($('report-dialog').open) $('report-dialog').close(); if ($('personal-dialog').open) $('personal-dialog').close(); if ($('backup-dialog').open) $('backup-dialog').close(); pendingBackup = null; for (const type of ['clients','assignees']) $(type + '-form').reset(); render(); } else { disableMutationControls(); } });
   $('dialog-reload').addEventListener('click', () => $('reload-plan').click());
   let reportId = null;
   function openReport(report, copying = false) {
@@ -217,8 +231,9 @@
     if (await updateDay(date,{ ...day, personalBlocks: updated })) { $('personal-dialog').close(); render(); }
   });
   function exportBackup() {
+    let raw; try { raw = localStorage.getItem(key); } catch (error) { storageUnavailable(); return; }
     try {
-      const raw = localStorage.getItem(key), data = raw === null ? emptyPlan() : JSON.parse(raw);
+      const data = raw === null ? emptyPlan() : JSON.parse(raw);
       if (!validPlan(data)) throw new Error('invalid');
       const blob = new Blob([JSON.stringify(data,null,2)], { type:'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob), link = document.createElement('a'); link.href = url; link.download = `планировщик-${dateKey(localDate())}.json`; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -269,7 +284,8 @@
       }
       const count = new Set(entries.map(entry => entry.t.id)).size + blocksFor(date).length;
       if (count) { const summary = document.createElement('span'); summary.className = 'calendar-count'; summary.dataset.count = count; const last = count % 10, lastTwo = count % 100; const word = lastTwo >= 11 && lastTwo <= 14 ? 'дел' : last === 1 ? 'дело' : last >= 2 && last <= 4 ? 'дела' : 'дел'; summary.textContent = `${count} ${word}`; button.append(summary); button.setAttribute('aria-label', `${button.getAttribute('aria-label')}. Всего дел: ${count}`); }
-      if (entries.some(({t}) => t.kind === 'report' && reportWarnings(t).length)) { const alert = document.createElement('span'); alert.className = 'calendar-warning'; alert.textContent = '!'; alert.title = 'Есть отчёты, требующие внимания'; button.append(alert); button.setAttribute('aria-label', `${button.getAttribute('aria-label')}. Есть отчёты, требующие внимания`); }
+      const warnings = new Set(entries.flatMap(({t}) => t.kind === 'report' ? reportWarnings(t) : []));
+      for (const warning of warnings) { const alert = document.createElement('span'); alert.className = 'calendar-warning'; alert.textContent = warning; button.append(alert); button.setAttribute('aria-label', `${button.getAttribute('aria-label')}. ${warning}`); }
       button.addEventListener('click', () => { selected = date; render(); grid.querySelector(`[data-date="${key}"]`).focus(); });
       button.addEventListener('dragover', event => { if (draggingId && editable) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; button.classList.add('drop-target'); } });
       button.addEventListener('dragleave', event => { if (!button.contains(event.relatedTarget)) button.classList.remove('drop-target'); });
