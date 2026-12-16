@@ -79,11 +79,21 @@ test('календарь работает в локальном файле Edge 
   assert.ok(await evaluate("document.querySelector('#clients-form .error').textContent.length"));
   await act(fill('#assignees-form input', 'Исполнитель') + "document.querySelector('#assignees-form').requestSubmit()");
   await act("document.querySelector('#add-task').click()");
+  await act(fill('[name=title]', 'Прошедшая дата') + fill('[name=plannedDate]', '2026-12-17') + "document.querySelector('#task-form').requestSubmit()");
+  assert.equal((await stored()).tasks.length,0); assert.ok(await evaluate("document.querySelector('#task-error').textContent.length"));
+  await act("document.querySelector('#cancel-task').click(); document.querySelector('#previous-day').click(); document.querySelector('#add-task').click()");
+  assert.equal(await evaluate("document.querySelector('[name=plannedDate]').value"),'2026-12-18');
+  await act("document.querySelector('#cancel-task').click(); document.querySelector('#mobile-today').click(); window.testNow=new Date(2026,11,14,12).valueOf(); window.dispatchEvent(new Event('focus'))");
+  await act("document.querySelector('#add-task').click()");
   await act(fill('[name=title]', 'Сверка') + fill('[name=plannedDate]', '2026-12-15') + "document.querySelector('[name=clientId]').selectedIndex=1; document.querySelector('[name=assigneeId]').selectedIndex=1; document.querySelector('[name=note]').value='Заметка'; document.querySelector('#task-form').requestSubmit()");
   let data = await stored(); assert.equal(data.tasks.length, 1); assert.equal(data.tasks[0].title, 'Сверка'); assert.equal(data.tasks[0].clientId, data.clients[0].id); assert.equal(data.tasks[0].assigneeId, data.assignees[0].id);
   await act("document.querySelector('#add-task').click()");
   await act(fill('[name=title]', 'Без назначений') + fill('[name=plannedDate]', '2026-12-14') + "document.querySelector('#task-form').requestSubmit()");
   data = await stored(); assert.equal(data.tasks[1].clientId,null); assert.equal(data.tasks[1].assigneeId,null);
+  await act("window.testNow=new Date(2026,11,18,12).valueOf(); window.dispatchEvent(new Event('focus')); document.querySelector('[data-date=\"2026-12-15\"]').click(); document.querySelector('#day-tasks .task-row').click()");
+  await act(fill('[name=plannedDate]', '2026-12-14') + "document.querySelector('#task-form').requestSubmit()");
+  assert.equal((await stored()).tasks[0].plannedDate,'2026-12-15'); assert.equal(await evaluate("document.querySelector('#task-dialog').open"),true);
+  await act(fill('[name=plannedDate]', '2026-12-15') + fill('[name=note]', 'Заметка') + "document.querySelector('#task-form').requestSubmit(); document.querySelector('#mobile-today').click()");
   assert.equal(await evaluate("document.querySelectorAll('#transfer-list input').length"), 2);
   await act("document.querySelectorAll('#transfer-list input').forEach(x=>x.checked=true); document.querySelector('#transfer-date').value='2026-12-17'; document.querySelector('#transfer-form').requestSubmit()");
   assert.equal((await stored()).tasks[0].plannedDate, '2026-12-15');
@@ -123,9 +133,10 @@ test('календарь работает в локальном файле Edge 
   assert.equal(await eval2("document.querySelector('#task-dialog').open"),true);
   assert.equal(await eval2("document.querySelector('[name=title]').value"),'Ввод второй вкладки');
   assert.equal(await eval2("document.querySelector('#reload-plan').hidden"),false);
+  assert.equal(await eval2("document.querySelector('#dialog-reload').hidden"),false);
   assert.equal((await stored()).tasks.length,1);
-  await eval2("window.confirm=()=>false; document.querySelector('#reload-plan').click()"); assert.equal(await eval2("document.querySelector('#task-dialog').open"),true);
-  await eval2("window.confirm=()=>true; document.querySelector('#reload-plan').click()"); assert.equal(await eval2("document.querySelector('#task-dialog').open"),false);
+  await eval2("window.confirm=()=>false; document.querySelector('#dialog-reload').click()"); assert.equal(await eval2("document.querySelector('#task-dialog').open"),true);
+  await eval2("window.confirm=()=>true; document.querySelector('#dialog-reload').click()"); assert.equal(await eval2("document.querySelector('#task-dialog').open"),false);
   await eval2("document.querySelector('#add-task').click(); document.querySelector('[name=title]').value='Вторая задача'; document.querySelector('#task-form').requestSubmit()"); await pause(200);
   assert.equal((await stored()).tasks.length,2);
   // Почти одновременная запись из двух вкладок не теряет одну из операций.

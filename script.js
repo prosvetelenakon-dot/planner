@@ -22,7 +22,7 @@
     if (!data.tasks.every(t => t && nonempty(t.id) && nonempty(t.title) && validDate(t.plannedDate) && typeof t.note === 'string' && (t.clientId === null || data.clients.some(c => c.id === t.clientId)) && (t.assigneeId === null || data.assignees.some(c => c.id === t.assigneeId)) && (t.kind === 'task' ? Object.hasOwn(statusNames, t.status) && (t.status === 'done' ? validDate(t.completedDate) : t.completedDate === null) : t.kind === 'report' && validDate(t.deadline) && (t.preparedDate === null || validDate(t.preparedDate)) && (t.submittedDate === null || validDate(t.submittedDate))))) return false;
     return Object.entries(data.days).every(([date, day]) => validDate(date) && day && [null, 'workday', 'weekend'].includes(day.typeOverride) && (day.personalBlocks === null || Array.isArray(day.personalBlocks) && new Set(day.personalBlocks.map(x => x && x.id)).size === day.personalBlocks.length && day.personalBlocks.every(b => b && nonempty(b.id) && nonempty(b.title) && Number.isInteger(b.durationMinutes) && b.durationMinutes >= 1 && b.durationMinutes <= 1440 && (b.startTime === null || typeof b.startTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime) && Number(b.startTime.slice(0,2))*60 + Number(b.startTime.slice(3)) + b.durationMinutes <= 1440))));
   }
-  function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; }
+  function showNotice(message, reload = false) { $('notice').textContent = message; $('notice').hidden = !message; $('reload-plan').hidden = !reload; $('dialog-reload').hidden = !reload; if ($('task-dialog').open) $('task-error').textContent = message; }
   function loadPlan() {
     try {
       const raw = localStorage.getItem(key), parsed = raw === null ? emptyPlan() : JSON.parse(raw);
@@ -68,7 +68,7 @@
   }
   function openTask(task) {
     editingId = task?.id || null; const form = $('task-form'); form.reset();
-    form.elements.title.value = task?.title || ''; form.elements.plannedDate.value = task?.plannedDate || dateKey(selected); form.elements.note.value = task?.note || ''; form.elements.status.value = task?.status || 'planned';
+    form.elements.title.value = task?.title || ''; form.elements.plannedDate.value = task?.plannedDate || (dateKey(selected) < dateKey(localDate()) ? dateKey(localDate()) : dateKey(selected)); form.elements.note.value = task?.note || ''; form.elements.status.value = task?.status || 'planned';
     for (const [field, type] of [['clientId','clients'],['assigneeId','assignees']]) { const select = form.elements[field]; select.replaceChildren(new Option('Не выбран', '')); [...plan[type]].sort((a,b) => a.name.localeCompare(b.name,'ru')).forEach(item => select.add(new Option(item.name,item.id))); select.value = task?.[field] || ''; }
     $('completed-date').textContent = task?.completedDate ? `Дата выполнения: ${task.completedDate}` : '';
     $('task-error').textContent = ''; $('delete-task').hidden = !task; $('delete-task').disabled = !editable; form.querySelector('[type=submit]').disabled = !editable; $('task-dialog').showModal();
@@ -79,6 +79,7 @@
     event.preventDefault(); const form = event.currentTarget, title = form.elements.title.value.trim(), plannedDate = form.elements.plannedDate.value, status = form.elements.status.value;
     if (!title || !validDate(plannedDate) || !Object.hasOwn(statusNames,status)) { $('task-error').textContent = 'Укажите название и действительную дату.'; return; }
     const old = plan.tasks.find(t => t.id === editingId);
+    if (plannedDate < dateKey(localDate()) && (!old || plannedDate !== old.plannedDate)) { $('task-error').textContent = 'Выберите дату не раньше сегодняшней.'; return; }
     const task = { id: old?.id || uid(), kind: 'task', title, plannedDate, clientId: form.elements.clientId.value || null, assigneeId: form.elements.assigneeId.value || null, note: form.elements.note.value, status, completedDate: status === 'done' ? old?.completedDate || dateKey(localDate()) : null };
     const next = { ...plan, tasks: old ? plan.tasks.map(t => t.id === old.id ? task : t) : [...plan.tasks,task] };
     if (await savePlan(next)) { $('task-dialog').close(); render(); }
@@ -97,6 +98,7 @@
     if (await savePlan({ ...plan, tasks: plan.tasks.map(t => ids.includes(t.id) ? { ...t, plannedDate: date } : t) })) { $('transfer-error').textContent = ''; render(); }
   });
   $('reload-plan').addEventListener('click', () => { const dirty = $('task-dialog').open || ['clients','assignees'].some(type => $(type + '-form').elements.name.value.trim()) || document.querySelector('#transfer-list input:checked'); if (dirty && !confirm('Отказаться от несохранённых изменений и загрузить актуальный план?')) return; if (loadPlan()) { if ($('task-dialog').open) $('task-dialog').close(); for (const type of ['clients','assignees']) $(type + '-form').reset(); render(); } });
+  $('dialog-reload').addEventListener('click', () => $('reload-plan').click());
   loadPlan();
 
   function render() {
@@ -143,7 +145,7 @@
     const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     refreshTimer = setTimeout(refreshToday, Math.min(midnight - now + 50, 2147483647));
   }
-  function refreshToday() { const current = dateKey(localDate()); if (current !== todayKey) { todayKey = current; render(); } scheduleRefresh(); }
+  function refreshToday() { const current = dateKey(localDate()); if (current !== todayKey) { if ($('transfer-date').value === todayKey) $('transfer-date').value = current; todayKey = current; render(); } scheduleRefresh(); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshToday(); });
   window.addEventListener('focus', refreshToday);
   render(); scheduleRefresh();
