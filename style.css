@@ -3,3 +3,4 @@
 .mobile-day-nav{display:none}@media(max-width:600px){.calendar{display:none}.mobile-day-nav{display:flex;align-items:center;gap:8px;margin:0 0 20px}.mobile-day-nav button{min-height:44px}.mobile-day-nav .day-arrow{min-width:48px;font-size:1.2rem}.intro{margin-bottom:20px}}
 .check-line{display:flex;align-items:center;gap:8px;margin:12px 0}.check-line span{font-weight:400;color:#728075}.report-warning{color:#a33228!important}.calendar-task.report-warning{color:#a33228}
 .add-actions{display:flex;flex-wrap:wrap;gap:10px}
+.draggable-task{cursor:grab}.draggable-task:active{cursor:grabbing}.date-button.drop-target{outline:3px solid #527b5d;outline-offset:-3px;background:#e0efe0}

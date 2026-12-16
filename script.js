@@ -49,14 +49,31 @@
     finally { busy = false; }
   }
   const uid = () => crypto.randomUUID();
+  let draggingId = null;
+  function enableDrag(element, task) {
+    element.draggable = editable;
+    if (!editable) return;
+    element.classList.add('draggable-task');
+    element.addEventListener('dragstart', event => { draggingId = task.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', task.id); });
+    element.addEventListener('dragend', () => { draggingId = null; document.querySelectorAll('.drop-target').forEach(cell => cell.classList.remove('drop-target')); });
+  }
+  async function moveByDrag(id, date) {
+    const task = plan.tasks.find(t => t.id === id);
+    if (!editable || !task || !validDate(date) || task.plannedDate === date) return;
+    if (task.kind === 'task' && date < dateKey(localDate())) { showNotice('Нельзя перенести задачу на прошедшую дату. Выберите сегодня или будущий день.'); return; }
+    if (task.kind === 'report' && date > task.deadline && !confirm(`День подготовки ${date} позже срока сдачи ${task.deadline}. Перенести отчёт?`)) return;
+    if (await savePlan({ ...plan, tasks: plan.tasks.map(t => t.id === id ? { ...t, plannedDate: date } : t) })) {
+      const [year,month,day] = date.split('-').map(Number); selected = new Date(year,month-1,day); render();
+    }
+  }
   const ordered = list => [...list].sort((a,b) => (a.status === 'done') - (b.status === 'done') || a.title.localeCompare(b.title, 'ru'));
   const nameOf = (list, id) => list.find(x => x.id === id)?.name;
   const details = t => [statusNames[t.status], nameOf(plan.clients,t.clientId), nameOf(plan.assignees,t.assigneeId)].filter(Boolean).join(' · ');
   const reportStatus = r => r.submittedDate ? 'Сдан' : r.preparedDate ? 'Подготовлен' : 'К подготовке';
   const reportWarnings = r => r.submittedDate ? [] : [...(r.deadline < todayKey ? ['Срок сдачи просрочен'] : []), ...(!r.preparedDate && r.plannedDate < todayKey ? ['Пропущена подготовка'] : [])];
-  function reportButton(r, context = '') { const b = document.createElement('button'); b.type = 'button'; b.className = 'task-row'; b.dataset.reportId = r.id; const title = document.createElement('strong'); title.textContent = r.title; const info = document.createElement('small'); info.textContent = [context, `Срок: ${r.deadline}`, reportStatus(r), nameOf(plan.clients,r.clientId), nameOf(plan.assignees,r.assigneeId)].filter(Boolean).join(' · '); b.append(title,info); const warnings = reportWarnings(r); if (warnings.length) { const warning = document.createElement('small'); warning.className = 'report-warning'; warning.textContent = warnings.join(' · '); b.append(warning); } b.addEventListener('click', () => openReport(r)); return b; }
+  function reportButton(r, context = '') { const b = document.createElement('button'); b.type = 'button'; b.className = 'task-row'; b.dataset.reportId = r.id; const title = document.createElement('strong'); title.textContent = r.title; const info = document.createElement('small'); info.textContent = [context, `Срок: ${r.deadline}`, reportStatus(r), nameOf(plan.clients,r.clientId), nameOf(plan.assignees,r.assigneeId)].filter(Boolean).join(' · '); b.append(title,info); const warnings = reportWarnings(r); if (warnings.length) { const warning = document.createElement('small'); warning.className = 'report-warning'; warning.textContent = warnings.join(' · '); b.append(warning); } if (context === 'Подготовка') enableDrag(b,r); b.addEventListener('click', () => openReport(r)); return b; }
   function fillReports(element, reports, empty, context = '') { element.replaceChildren(); if (!reports.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = empty; element.append(p); } reports.forEach(r => element.append(reportButton(r,context))); }
-  function makeTaskButton(t) { const button = document.createElement('button'); button.className = 'task-row'; button.type = 'button'; button.dataset.taskId = t.id; const title = document.createElement('strong'); title.textContent = t.title; const info = document.createElement('small'); info.textContent = details(t); button.append(title, info); button.addEventListener('click', () => openTask(t)); return button; }
+  function makeTaskButton(t) { const button = document.createElement('button'); button.className = 'task-row'; button.type = 'button'; button.dataset.taskId = t.id; const title = document.createElement('strong'); title.textContent = t.title; const info = document.createElement('small'); info.textContent = details(t); button.append(title, info); enableDrag(button,t); button.addEventListener('click', () => openTask(t)); return button; }
   function renderTasks() {
     const dayTasks = $('day-tasks'); dayTasks.replaceChildren();
     const tasks = plan.tasks.filter(t => t.plannedDate === dateKey(selected)).sort((a,b) => ((a.kind === 'report' ? !!(a.preparedDate || a.submittedDate) : a.status === 'done') - (b.kind === 'report' ? !!(b.preparedDate || b.submittedDate) : b.status === 'done')) || a.title.localeCompare(b.title,'ru'));
@@ -165,9 +182,12 @@
         if (t.plannedDate === key && (t.kind === 'task' || t.deadline !== key)) entries.push({ t, deadline: false, done: t.kind === 'task' ? t.status === 'done' : !!(t.preparedDate || t.submittedDate) });
       }
       entries.sort((a,b) => Number(b.deadline)-Number(a.deadline) || Number(a.done)-Number(b.done) || a.t.title.localeCompare(b.t.title,'ru'));
-      entries.slice(0,3).forEach(({t,deadline}) => { const line = document.createElement('span'); line.className = 'calendar-task'; const warnings = t.kind === 'report' ? reportWarnings(t) : []; if (warnings.length) line.classList.add('report-warning'); line.textContent = [t.title, deadline ? 'Срок сдачи' : '', t.kind === 'task' ? statusNames[t.status] : reportStatus(t), ...warnings].filter(Boolean).join(' · '); line.addEventListener('click', event => { event.stopPropagation(); t.kind === 'report' ? openReport(t) : openTask(t); }); button.append(line); });
+      entries.slice(0,3).forEach(({t,deadline}) => { const line = document.createElement('span'); line.className = 'calendar-task'; const warnings = t.kind === 'report' ? reportWarnings(t) : []; if (warnings.length) line.classList.add('report-warning'); line.textContent = [t.title, deadline ? 'Срок сдачи' : '', t.kind === 'task' ? statusNames[t.status] : reportStatus(t), ...warnings].filter(Boolean).join(' · '); if (!deadline) enableDrag(line,t); line.addEventListener('click', event => { event.stopPropagation(); t.kind === 'report' ? openReport(t) : openTask(t); }); button.append(line); });
       if (entries.length > 3) { const more = document.createElement('span'); more.className = 'calendar-task'; more.textContent = `Ещё ${entries.length - 3}`; button.append(more); }
       button.addEventListener('click', () => { selected = date; render(); grid.querySelector(`[data-date="${key}"]`).focus(); });
+      button.addEventListener('dragover', event => { if (draggingId && editable) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; button.classList.add('drop-target'); } });
+      button.addEventListener('dragleave', event => { if (!button.contains(event.relatedTarget)) button.classList.remove('drop-target'); });
+      button.addEventListener('drop', event => { if (!draggingId) return; event.preventDefault(); button.classList.remove('drop-target'); const id = draggingId; draggingId = null; moveByDrag(id,key); });
       grid.append(button);
     }
     renderTasks();
